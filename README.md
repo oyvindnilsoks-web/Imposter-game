@@ -1,4 +1,4 @@
-# 🎭 Forræder
+# 🎭 The Impostor
 
 **Et live sosialt deduksjonsspill for engelsktimen.** Elevene scanner en QR-kode med mobilen, får en hemmelig rolle, og prøver å avsløre hvem i klassen som er *impostor* før det er for sent. Underveis løser de korte engelskoppgaver for å hjelpe laget sitt. Du styrer alt fra tavla.
 
@@ -254,9 +254,6 @@ Ja. Tavla viser aldri hvem som er impostor før spillet er slutt.
 
 **Kan noen bli med etter at spillet har startet?**
 Nei, bare i lobbyen. Kommer noen for sent, kan de bli med i neste runde: trykk **New round, same players**, så åpner lobbyen igjen. Det er plass til 40 spillere.
-
-**Hvorfor heter rollen «impostor» når spillet heter Forræder?**
-Spillet er på engelsk for elevene, og «impostor» er ordet de bruker i spillet.
 
 ---
 
