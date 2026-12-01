@@ -1,6 +1,6 @@
 {
-  "name": "The Impostor",
-  "short_name": "Impostor",
+  "name": "Forræder",
+  "short_name": "Forræder",
   "description": "A live impostor game for the classroom.",
   "start_url": "/",
   "scope": "/",
