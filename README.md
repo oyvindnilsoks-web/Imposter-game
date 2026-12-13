@@ -256,7 +256,7 @@ Tavla er bare tilskuer: den bruker ingen nøkler, så den kan aldri vise hvem so
 | **🔊 Lyd** | Bytter mellom av, lavt og på. Musikken skifter med dag, natt og avstemming. |
 | **⛶ Fullskjerm** | Viser lærerskjermen i fullskjerm. |
 
-**Lyd:** bare lærerskjermen spiller musikk og lydeffekter. Elevenes mobiler er stille. Nettleseren starter lyden først etter at du har trykket på siden. På iPad må ringebryteren ikke stå på stille.
+**Lyd:** bare lærerskjermen og tavlevisningen spiller musikk og lydeffekter. Elevenes mobiler er stille. Nettleseren starter lyden først etter at du har trykket på siden. På iPad må ringebryteren ikke stå på stille.
 
 ---
 
