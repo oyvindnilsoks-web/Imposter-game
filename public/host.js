@@ -282,6 +282,12 @@
     $('qr-code').textContent = info.code;
     $('qr-url').textContent = info.joinUrl;
 
+    // Tavlevisning: læreren kan styre fra mobil eller PC og vise spillet på prosjektoren uten knappene.
+    const boardUrl = `${location.origin}/board?code=${info.code}`;
+    $('board-link').hidden = phase === 'ended';
+    $('board-link').href = boardUrl;
+    $('board-url').textContent = boardUrl.replace(/^https?:\/\//, '');
+
     // Det felles potten
     const showPot = Boolean(state.pot) && ['ready', 'night', 'voting', 'result'].includes(phase);
     $('pot').hidden = !showPot;

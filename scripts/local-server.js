@@ -72,7 +72,7 @@ async function main() {
       return res.end(`window.IMPOSTER_CONFIG = { supabaseUrl: location.origin, supabaseKey: 'local' };`);
     }
 
-    const requested = url.pathname === '/' ? '/index.html' : url.pathname === '/host' ? '/host.html' : url.pathname;
+    const requested = url.pathname === '/' ? '/index.html' : url.pathname === '/host' ? '/host.html' : url.pathname === '/board' ? '/board.html' : url.pathname;
     const file = path.normalize(path.join(PUBLIC_DIR, requested));
     if (!file.startsWith(PUBLIC_DIR + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
       res.writeHead(404);

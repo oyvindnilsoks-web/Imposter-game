@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en" class="board">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>The Impostor – board</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/board.css">
+  <meta name="theme-color" content="#2f2a4a">
+  <link rel="icon" href="/icons/icon-192.png">
+</head>
+<!-- Tavlevisning: bare tilskuer. Den kjenner ingen hemmelige nøkler, så den kan aldri vise hvem som er impostor
+     før spillet er slutt. Læreren styrer fra /host på en annen skjerm (mobil eller PC). -->
+<body class="board-page day">
+  <div class="b-sky" aria-hidden="true"></div>
+
+  <!-- Skriv inn koden -->
+  <main class="b-enter" id="enter">
+    <div class="b-enter-card">
+      <div class="b-brand big">🎭 The Impostor</div>
+      <div class="b-eyebrow">Board view</div>
+      <h1>Show a game on the big screen</h1>
+      <p class="b-lead">Type the game code. The board only watches: it shows the game live, but never the secret roles.</p>
+      <form id="enter-form" autocomplete="off">
+        <input id="enter-code" class="b-code-input" inputmode="text" autocapitalize="characters" spellcheck="false" maxlength="4" placeholder="CODE" aria-label="Game code" autofocus>
+        <button type="submit" class="btn b-go" id="enter-btn">Show live ▶</button>
+      </form>
+      <div class="b-error" id="enter-error" role="alert"></div>
+      <div class="b-recent" id="recent" hidden></div>
+      <p class="b-small">Run the game from <b>/host</b> on your phone or laptop. Open this page on the projector or TV.</p>
+    </div>
+  </main>
+
+  <!-- Selve tavla -->
+  <div class="b-board" id="board" hidden>
+    <header class="b-top">
+      <div class="b-brand">🎭 The Impostor</div>
+      <span class="b-chip live"><i></i>LIVE</span>
+      <span class="b-chip" id="b-phase"></span>
+      <span class="b-chip" id="b-round" hidden></span>
+      <div class="b-top-gap"></div>
+      <span class="b-chip game" id="b-game"></span>
+      <button type="button" class="b-btn" id="snd-btn" aria-label="Sound" hidden>🔊</button>
+      <button type="button" class="b-btn" id="fs-btn" aria-label="Fullscreen" hidden>⛶</button>
+      <button type="button" class="b-btn" id="leave-btn" aria-label="Show another game" title="Show another game">↩</button>
+    </header>
+
+    <main class="b-main">
+      <section class="b-stage" id="stage" aria-live="polite"></section>
+      <aside class="b-side">
+        <div class="b-side-head"><span>Players</span><span id="b-count"></span></div>
+        <ul class="b-grid" id="b-players"></ul>
+      </aside>
+    </main>
+
+    <footer class="b-pot pot" id="b-pot" hidden></footer>
+  </div>
+
+  <div class="b-offline" id="offline" hidden>Reconnecting …</div>
+
+  <script src="/config.js"></script>
+  <script src="/vendor/supabase.js"></script>
+  <script src="/vendor/qrcode.js"></script>
+  <script src="/api.js"></script>
+  <script src="/fx.js"></script>
+  <script src="/sound.js"></script>
+  <script src="/board.js"></script>
+</body>
+</html>

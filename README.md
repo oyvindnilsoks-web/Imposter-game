@@ -22,6 +22,7 @@ Alt elevene ser er på enkel engelsk (A1–A2), så de øver på å lese, forkla
 - [Oppdrag og kort for impostorene](#oppdrag-og-kort-for-impostorene)
 - [For de som er ute](#for-de-som-er-ute)
 - [Eksempler: slik kan du bruke det i timen](#eksempler-slik-kan-du-bruke-det-i-timen)
+- [Tavlevisning på prosjektor eller TV](#tavlevisning-på-prosjektor-eller-tv)
 - [Lærerens verktøykasse](#lærerens-verktøykasse)
 - [Ofte stilte spørsmål](#ofte-stilte-spørsmål)
 - [Personvern](#personvern)
@@ -220,6 +221,27 @@ Alle legger hodet ned. Du peker på impostorene, som stille peker på et offer. 
 
 ---
 
+## Tavlevisning på prosjektor eller TV
+
+Vil du styre spillet fra mobilen eller PC-en og vise det på storskjermen uten knappene? Bruk tavlevisningen.
+
+1. Lag spillet på **`/host`** på mobilen eller PC-en som vanlig.
+2. Åpne **[imposter-game-klassen.netlify.app/board](https://imposter-game-klassen.netlify.app/board)** i nettleseren på prosjektoren eller TV-en, skriv spillkoden og trykk **Show live ▶**. Lærersiden har også en lenke, **📺 Show the game on the board**, med koden ferdig utfylt.
+3. Trykk **⛶** for fullskjerm. Skjermen holdes våken.
+
+Tavla er bare tilskuer: den bruker ingen nøkler, så den kan aldri vise hvem som er impostor før spillet er slutt, og den blir ikke med som spiller. Den viser QR-koden i lobbyen, natten med nedtelling, avstemmingen med hvor mange som har stemt og setningsstartere på engelsk, resultatet med stemmene, potten og hvem som vinner. Den fyller skjermen uten scrolling, også med 40 spillere. Spillet virker akkurat som før uten tavlevisningen.
+
+**Lyd:** tavla kan også spille musikk og effekter (🔊). Slå lyden på bare ett sted, ellers dobbelt opp.
+
+<p>
+  <img src="docs/skjermbilder/tavle-lobby.webp" alt="Tavlevisningen i lobbyen med stor QR-kode" width="49%">
+  <img src="docs/skjermbilder/tavle-natt.webp" alt="Tavlevisningen om natten med nedtelling" width="49%">
+  <img src="docs/skjermbilder/tavle-stemming.webp" alt="Tavlevisningen under avstemmingen" width="49%">
+  <img src="docs/skjermbilder/tavle-slutt.webp" alt="Tavlevisningen når crew vinner, med impostorene avslørt" width="49%">
+</p>
+
+---
+
 ## Lærerens verktøykasse
 
 | Knapp | Hva den gjør |
@@ -234,7 +256,7 @@ Alle legger hodet ned. Du peker på impostorene, som stille peker på et offer. 
 | **🔊 Lyd** | Bytter mellom av, lavt og på. Musikken skifter med dag, natt og avstemming. |
 | **⛶ Fullskjerm** | Viser lærerskjermen i fullskjerm. |
 
-**Lyd:** bare lærerskjermen spiller musikk og lydeffekter. Elevenes mobiler er stille. Nettleseren starter lyden først etter at du har trykket på siden. På iPad må ringebryteren ikke stå på stille.
+**Lyd:** bare lærerskjermen og tavlevisningen spiller musikk og lydeffekter. Elevenes mobiler er stille. Nettleseren starter lyden først etter at du har trykket på siden. På iPad må ringebryteren ikke stå på stille.
 
 ---
 
@@ -303,6 +325,6 @@ npm run vendor    # kopierer nettleserbibliotekene til public/vendor etter oppda
 ```
 
 - `supabase/schema.sql` – tabeller, sikkerhet og spillregler
-- `public/` – elevside (`index.html`, `player.js`), lærerside (`host.html`, `host.js`), felles kode (`api.js`), lyd (`sound.js`), effekter (`fx.js`) og bibliotekene i `vendor/`
+- `public/` – elevside (`index.html`, `player.js`), lærerside (`host.html`, `host.js`), tavlevisning (`board.html`, `board.js`, `board.css`), felles kode (`api.js`), lyd (`sound.js`), effekter (`fx.js`) og bibliotekene i `vendor/`
 - `scripts/` – lokal testversjon og hjelpeskript
 - `docs/skjermbilder/` – skjermbildene i denne README-en, tatt fra et ekte spill i den lokale testversjonen

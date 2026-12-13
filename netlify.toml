@@ -9,3 +9,8 @@
   from = "/host"
   to = "/host.html"
   status = 200
+
+[[redirects]]
+  from = "/board"
+  to = "/board.html"
+  status = 200
