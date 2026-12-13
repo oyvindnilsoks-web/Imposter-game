@@ -1304,3 +1304,43 @@ test('the table of the players who are out is only for them, and picks stop coun
   s = await state(game, 3);
   assert.deepEqual(s.ghost.counts, { [game.players[0].id]: 1 }, 'a player who is back no longer counts');
 });
+
+// Tavlevisningen (/board) spør uten nøkler. Den skal aldri få vite noe hemmelig før spillet er slutt.
+test('the board view (no keys) never sees secrets before the game is over', async () => {
+  const SECRET_FIELDS = ['impostorIds', 'mates', 'nightPicks', 'mission', 'card', 'ghost', 'comeback', 'myRole', 'meId', 'myVote'];
+  const noSecrets = (view, when) => {
+    for (const field of SECRET_FIELDS) assert.equal(view[field], null, `${field} is hidden ${when}`);
+    assert.equal(view.canSeeRole, false, `canSeeRole is false ${when}`);
+    assert.equal(view.canTask, false, `canTask is false ${when}`);
+  };
+
+  const game = await newGame(6);
+  noSecrets(await state(game), 'in the lobby');
+  await host(game, 'imposter_start_game');
+  await setImpostors(game, [0, 1]);
+  noSecrets(await state(game), 'when the impostors are picked');
+
+  await startNight(game, 60);
+  await pick(game, 0, 4);
+  const night = await state(game);
+  noSecrets(night, 'at night');
+  assert.equal(night.phase, 'night');
+  assert.ok(night.night.endsIn > 0, 'the board gets the countdown');
+
+  await host(game, 'imposter_close_night');
+  await host(game, 'imposter_start_vote');
+  await vote(game, 2, 3);
+  const voting = await state(game);
+  noSecrets(voting, 'during the vote');
+  assert.equal(voting.voteCount, 1, 'the board sees how many have voted');
+
+  await host(game, 'imposter_end_game');
+  noSecrets(await state(game), 'when the game is ended early');
+
+  // Når spillet er avgjort, er impostorene ikke lenger hemmelige, heller ikke for tavla.
+  const won = await startVoting(4, [0]);
+  await castAll(won, [[1, 0], [2, 0], [3, 0], [0, 1]]);
+  const over = await state(won);
+  assert.equal(over.phase, 'over');
+  assert.deepEqual(over.impostorIds, [won.players[0].id]);
+});
