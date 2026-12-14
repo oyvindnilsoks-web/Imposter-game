@@ -115,6 +115,20 @@ create table if not exists imposter_ghost_picks (
   primary key (game_code, ghost_id)
 );
 
+-- The duel: when one impostor and one crew member are left, they play rock, paper, scissors (best of 5).
+-- duel = {"a": id, "b": id, "scoreA": 0, "scoreB": 0, "round": 1, "history": [...], "winnerId": id}
+-- The moves stay in imposter_duel_moves until both have played, so nobody can see the other's move first.
+alter table imposter_games add column if not exists duel jsonb;
+alter table imposter_games drop constraint if exists imposter_games_phase_check;
+alter table imposter_games add constraint imposter_games_phase_check
+  check (phase in ('lobby', 'ready', 'night', 'voting', 'result', 'duel', 'over', 'ended'));
+create table if not exists imposter_duel_moves (
+  game_code text not null references imposter_games (code) on delete cascade,
+  player_id uuid not null references imposter_players (id) on delete cascade,
+  move text not null check (move in ('rock', 'paper', 'scissors')),
+  primary key (game_code, player_id)
+);
+
 -- The tasks. The answers stay here: the browser only gets the question and the choices.
 create table if not exists imposter_tasks (
   id serial primary key,
@@ -237,6 +251,55 @@ begin
 end;
 $$;
 
+-- Who has won so far: 'crew' (no impostors left), 'duel' (one impostor against one crew member),
+-- 'impostors' (as many impostors as crew) or null (the game goes on).
+create or replace function imposter_outcome(p_code text)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_crew integer;
+  v_impostors integer;
+begin
+  select count(*) filter (where not is_impostor), count(*) filter (where is_impostor)
+    into v_crew, v_impostors
+    from imposter_players where game_code = p_code and not eliminated;
+  if v_impostors = 0 then
+    return 'crew';
+  elsif v_impostors = 1 and v_crew = 1 then
+    return 'duel';
+  elsif v_impostors >= v_crew then
+    return 'impostors';
+  end if;
+  return null;
+end;
+$$;
+
+-- Starts the duel between the last two players. The order (a, b) is the join order, so it says nothing
+-- about who is the impostor.
+create or replace function imposter_start_duel(p_code text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_ids uuid[];
+begin
+  select array_agg(id order by joined_at, id) into v_ids
+    from imposter_players where game_code = p_code and not eliminated;
+  delete from imposter_duel_moves where game_code = p_code;
+  update imposter_games
+     set phase = 'duel',
+         winner = null,
+         duel = jsonb_build_object('a', v_ids[1], 'b', v_ids[2], 'scoreA', 0, 'scoreB', 0, 'round', 1, 'history', '[]'::jsonb),
+         updated_at = now()
+   where code = p_code;
+end;
+$$;
+
 -- Counts the votes, crosses out the player with the most votes, and shows the result.
 -- A tie (or no votes at all) means nobody is voted out.
 create or replace function imposter_close_vote_internal(p_code text)
@@ -297,15 +360,13 @@ begin
     perform imposter_mark_out(v_out);
 
     -- The crew wins when all impostors are out. The impostors win when they are as many as the crew.
-    select count(*) filter (where not is_impostor), count(*) filter (where is_impostor)
-      into v_crew, v_impostors
-      from imposter_players where game_code = v_game.code and not eliminated;
-    if v_impostors = 0 then
+    -- One impostor against one crew member: a duel decides.
+    v_winner := imposter_outcome(v_game.code);
+    if v_winner = 'duel' then
+      v_phase := 'duel';
+      v_winner := null;
+    elsif v_winner is not null then
       v_phase := 'over';
-      v_winner := 'crew';
-    elsif v_impostors >= v_crew then
-      v_phase := 'over';
-      v_winner := 'impostors';
     end if;
   end if;
 
@@ -350,6 +411,10 @@ begin
   -- A revive from the pot brings back a crew member who was just voted out.
   if v_out is not null and not (select is_impostor from imposter_players where id = v_out) then
     perform imposter_try_revive(v_game.code);
+  end if;
+
+  if v_phase = 'duel' then
+    perform imposter_start_duel(v_game.code);
   end if;
 end;
 $$;
@@ -567,15 +632,12 @@ begin
   select * into v_game from imposter_games where code = p_code;
   perform imposter_mark_out(p_player);
 
-  select count(*) filter (where not is_impostor), count(*) filter (where is_impostor)
-    into v_crew, v_impostors
-    from imposter_players where game_code = v_game.code and not eliminated;
-  if v_impostors = 0 then
+  v_winner := imposter_outcome(v_game.code);
+  if v_winner = 'duel' then
+    v_phase := 'duel';
+    v_winner := null;
+  elsif v_winner is not null then
     v_phase := 'over';
-    v_winner := 'crew';
-  elsif v_impostors >= v_crew then
-    v_phase := 'over';
-    v_winner := 'impostors';
   end if;
 
   -- A waiting runoff loses a candidate. With fewer than two left, the next vote is a normal one.
@@ -591,6 +653,10 @@ begin
          killed_ids = coalesce(killed_ids, '{}') || p_player,
          updated_at = now()
    where code = v_game.code;
+
+  if v_phase = 'duel' and v_game.phase <> 'duel' then
+    perform imposter_start_duel(v_game.code);
+  end if;
 
   -- A revive from the pot brings a crew member straight back.
   if not (select is_impostor from imposter_players where id = p_player) then
@@ -918,8 +984,10 @@ begin
          role_seen_at = null, out_rank = null, comeback_points = 0, comeback_used = false
    where game_code = v_game.code;
   delete from imposter_ghost_picks where game_code = v_game.code;
+  delete from imposter_duel_moves where game_code = v_game.code;
   update imposter_games
      set phase = 'lobby',
+         duel = null,
          round = 0,
          result = null,
          winner = null,
@@ -989,16 +1057,13 @@ begin
   delete from imposter_ghost_picks where ghost_id = p_player;
 
   if exists (select 1 from imposter_players where game_code = v_game.code and is_impostor) then
-    select count(*) filter (where not is_impostor), count(*) filter (where is_impostor)
-      into v_crew, v_impostors
-      from imposter_players where game_code = v_game.code and not eliminated;
-    if v_impostors = 0 then
+    v_winner := imposter_outcome(v_game.code);
+    if v_winner = 'duel' then
+      v_phase := 'duel';
+      v_winner := null;
+    elsif v_winner is not null then
       v_phase := 'over';
-      v_winner := 'crew';
-    elsif v_impostors >= v_crew then
-      v_phase := 'over';
-      v_winner := 'impostors';
-    elsif v_game.phase = 'over' then
+    elsif v_game.phase in ('over', 'duel') then
       v_phase := case when v_game.round > 0 then 'result' else 'ready' end;
       v_winner := null;
     end if;
@@ -1007,9 +1072,15 @@ begin
   update imposter_games
      set phase = v_phase,
          winner = v_winner,
+         duel = case when v_phase in ('duel', 'over') then duel else null end,
          killed_ids = nullif(array_remove(killed_ids, p_player), '{}'),
          updated_at = now()
    where code = v_game.code;
+  if v_phase = 'duel' and v_game.phase <> 'duel' then
+    perform imposter_start_duel(v_game.code);
+  elsif v_phase <> 'duel' then
+    delete from imposter_duel_moves where game_code = v_game.code;
+  end if;
 end;
 $$;
 
@@ -1049,7 +1120,7 @@ as $$
 declare
   v_game imposter_games := imposter_lock_host_game(p_code, p_host_secret);
 begin
-  if v_game.phase not in ('ready', 'result', 'over') then
+  if v_game.phase not in ('ready', 'result', 'duel', 'over') then
     raise exception 'You can bring someone back between rounds.';
   end if;
   if not exists (
@@ -1482,6 +1553,7 @@ declare
   v_my_row imposter_players;
   v_ghost jsonb;
   v_comeback jsonb;
+  v_duel jsonb;
 begin
   select * into v_game from imposter_games where code = upper(btrim(p_code));
   if not found then
@@ -1540,7 +1612,7 @@ begin
       v_comeback := jsonb_build_object('points', v_my_row.comeback_points, 'goal', 20);
     end if;
     -- The table of the players who are out. Nobody else sees it.
-    if v_my_row.eliminated and v_game.phase in ('ready', 'night', 'voting', 'result') then
+    if v_my_row.eliminated and v_game.phase in ('ready', 'night', 'voting', 'result', 'duel') then
       select jsonb_build_object(
                'counts', coalesce((
                  select jsonb_object_agg(target_id::text, c) from (
@@ -1578,6 +1650,14 @@ begin
       select coalesce(jsonb_object_agg(impostor_id::text, target_id), '{}'::jsonb)
         into v_picks from imposter_night_picks where game_code = v_game.code;
     end if;
+  end if;
+
+  -- The duel: everyone sees the score and who has played. Only you see your own move, until both have played.
+  if v_game.duel is not null and v_game.phase in ('duel', 'over') then
+    v_duel := v_game.duel || jsonb_build_object(
+      'played', (select coalesce(jsonb_agg(player_id), '[]'::jsonb) from imposter_duel_moves where game_code = v_game.code),
+      'myMove', (select move from imposter_duel_moves where game_code = v_game.code and player_id = v_me)
+    );
   end if;
 
   select coalesce(jsonb_agg(
@@ -1646,8 +1726,125 @@ begin
     'mates', v_mates,
     'night', v_night,
     'nightPicks', v_picks,
-    'nightResult', case when v_game.phase in ('ready', 'result') then v_game.night_result else null end
+    'nightResult', case when v_game.phase in ('ready', 'result') then v_game.night_result else null end,
+    'duel', v_duel
   );
+end;
+$$;
+
+-- The duel: when both players have played, the round is decided. First to 3 wins the duel and the game.
+create or replace function imposter_duel_resolve(p_code text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games;
+  v_a uuid;
+  v_b uuid;
+  v_ma text;
+  v_mb text;
+  v_w text;
+  v_sa integer;
+  v_sb integer;
+  v_winner_id uuid;
+  v_loser_id uuid;
+begin
+  select * into v_game from imposter_games where code = p_code;
+  if v_game.phase <> 'duel' or v_game.duel is null then
+    return;
+  end if;
+  v_a := (v_game.duel->>'a')::uuid;
+  v_b := (v_game.duel->>'b')::uuid;
+  select move into v_ma from imposter_duel_moves where game_code = p_code and player_id = v_a;
+  select move into v_mb from imposter_duel_moves where game_code = p_code and player_id = v_b;
+  if v_ma is null or v_mb is null then
+    return;
+  end if;
+
+  v_w := case
+    when v_ma = v_mb then 'tie'
+    when (v_ma, v_mb) in (('rock', 'scissors'), ('scissors', 'paper'), ('paper', 'rock')) then 'a'
+    else 'b'
+  end;
+  v_sa := (v_game.duel->>'scoreA')::integer + case when v_w = 'a' then 1 else 0 end;
+  v_sb := (v_game.duel->>'scoreB')::integer + case when v_w = 'b' then 1 else 0 end;
+  delete from imposter_duel_moves where game_code = p_code;
+
+  if v_sa >= 3 or v_sb >= 3 then
+    v_winner_id := case when v_sa >= 3 then v_a else v_b end;
+    v_loser_id := case when v_sa >= 3 then v_b else v_a end;
+    perform imposter_mark_out(v_loser_id);
+  end if;
+
+  update imposter_games
+     set duel = v_game.duel || jsonb_build_object(
+           'scoreA', v_sa,
+           'scoreB', v_sb,
+           'round', (v_game.duel->>'round')::integer + 1,
+           'history', (v_game.duel->'history') || jsonb_build_array(jsonb_build_object(
+             'round', (v_game.duel->>'round')::integer, 'a', v_ma, 'b', v_mb, 'w', v_w)),
+           'winnerId', v_winner_id),
+         phase = case when v_winner_id is null then 'duel' else 'over' end,
+         winner = case when v_winner_id is null then null
+           when (select is_impostor from imposter_players where id = v_winner_id) then 'impostors'
+           else 'crew' end,
+         updated_at = now()
+   where code = p_code;
+end;
+$$;
+
+-- A player in the duel plays rock, paper or scissors. The move cannot be changed once it is in.
+create or replace function imposter_duel_move(p_code text, p_secret text, p_move text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games;
+  v_me uuid;
+begin
+  if p_move is null or p_move not in ('rock', 'paper', 'scissors') then
+    raise exception 'Invalid choice.';
+  end if;
+  select * into v_game from imposter_games where code = upper(btrim(p_code)) for update;
+  if not found or v_game.phase <> 'duel' or v_game.duel is null then
+    raise exception 'There is no duel right now.';
+  end if;
+  select id into v_me from imposter_players
+   where game_code = v_game.code and secret = p_secret and not eliminated;
+  if v_me is null or v_me not in ((v_game.duel->>'a')::uuid, (v_game.duel->>'b')::uuid) then
+    raise exception 'Only the two players in the duel can play.';
+  end if;
+  insert into imposter_duel_moves (game_code, player_id, move)
+  values (v_game.code, v_me, p_move)
+  on conflict (game_code, player_id) do nothing;
+  perform imposter_duel_resolve(v_game.code);
+end;
+$$;
+
+-- Host: play a random move for a player in the duel who has not played (for example if a phone is off).
+create or replace function imposter_duel_random(p_code text, p_host_secret text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games := imposter_lock_host_game(p_code, p_host_secret);
+  v_id uuid;
+begin
+  if v_game.phase <> 'duel' or v_game.duel is null then
+    raise exception 'There is no duel right now.';
+  end if;
+  foreach v_id in array array[(v_game.duel->>'a')::uuid, (v_game.duel->>'b')::uuid] loop
+    insert into imposter_duel_moves (game_code, player_id, move)
+    values (v_game.code, v_id, (array['rock', 'paper', 'scissors'])[1 + floor(random() * 3)::integer])
+    on conflict (game_code, player_id) do nothing;
+  end loop;
+  perform imposter_duel_resolve(v_game.code);
 end;
 $$;
 
@@ -1703,6 +1900,14 @@ grant execute on function imposter_end_game(text, text) to anon, authenticated;
 grant execute on function imposter_set_impostors(text, text, uuid[]) to anon, authenticated;
 grant execute on function imposter_kill_player(text, text, uuid) to anon, authenticated;
 grant execute on function imposter_get_state(text, text, text) to anon, authenticated;
+revoke all on function imposter_outcome(text) from public, anon, authenticated;
+revoke all on function imposter_start_duel(text) from public, anon, authenticated;
+revoke all on function imposter_duel_resolve(text) from public, anon, authenticated;
+revoke all on function imposter_duel_move(text, text, text) from public;
+revoke all on function imposter_duel_random(text, text) from public;
+grant execute on function imposter_duel_move(text, text, text) to anon, authenticated;
+grant execute on function imposter_duel_random(text, text) to anon, authenticated;
+alter table imposter_duel_moves enable row level security;
 grant execute on function imposter_start_night(text, text, integer) to anon, authenticated;
 grant execute on function imposter_night_pick(text, text, uuid) to anon, authenticated;
 grant execute on function imposter_close_night(text, text) to anon, authenticated;

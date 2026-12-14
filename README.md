@@ -38,7 +38,7 @@ Alt elevene ser er på enkel engelsk (A1–A2), så de øver på å lese, forkla
 | **Tid** | 20–45 minutter. En runde tar 3–5 minutter. |
 | **Utstyr** | Tavla/prosjektor for læreren, mobil, nettbrett eller Chromebook for elevene. |
 | **Språk** | Spillet er på engelsk. Denne veiledningen er på norsk. |
-| **Mål** | Crew skal stemme ut alle impostorene. Impostorene vinner når de er like mange som crew. |
+| **Mål** | Crew skal stemme ut alle impostorene. Impostorene vinner når de er like mange som crew. Er det én mot én, avgjør en duell i stein, saks, papir. |
 | **Fag** | Engelsk: lese instruksjoner, argumentere («I think it's Noah, because…»), ordforråd og setningsbygging. |
 
 To lag spiller mot hverandre:
@@ -128,6 +128,16 @@ Nå er det lurt å la elevene diskutere **på engelsk** før du trykker **Start 
 ### 5. Ny natt, ny avstemming, til noen vinner
 
 Fortsett med natt og avstemming. **Spillet er slutt** når alle impostorene er ute (crew vinner), eller når impostorene er like mange som crew (impostorene vinner). Da ser alle hvem som var impostor.
+
+### ⚔️ Duell: én mot én
+
+Når det bare er **to igjen, og den ene er impostor**, blir det duell i **stein, saks, papir**, best av fem (først til 3). Duellen viser ikke hvem som er impostor før den er avgjort.
+
+- De to i duellen velger ✊ Rock, ✋ Paper eller ✌️ Scissors på mobilen. Valget kan ikke endres, og ingen ser det før begge har valgt.
+- Tavla, lærerskjermen og mobilene viser «Rock … Paper … Scissors … Shoot!» med trommer, hendene som vises samtidig, og hvem som vant runden. Uavgjort teller ikke.
+- Den som vinner duellen, vinner spillet for laget sitt: vinner crew, vinner crew. Den som taper, er ute.
+- Er en mobil av, kan du trykke **🎲 Random move for anyone who has not chosen** på lærerskjermen.
+- De som er ute ser duellen på mobilen og kan spille i arkaden mens de venter.
 
 Etterpå: **New round, same players** sender alle tilbake til lobbyen med de samme spillerne. **Create new game** lager et helt nytt spill med ny kode.
 
@@ -300,6 +310,7 @@ Nei, bare i lobbyen. Kommer noen for sent, kan de bli med i neste runde: trykk *
 - **Live-oppdatering** går via Supabase Realtime, og sidene sjekker i tillegg hvert 3. sekund. Spillet fungerer derfor også om Realtime skulle være av.
 - **Utseendet** ligger i `styles.css` (oppsett) og `show.css` (gameshow-temaet: farger, skrifttypen Bungee, lyskastere, lyspærer og 3D-knapper). `board.css` er tavlevisningen.
 - **Arkaden** for de som er ute ligger i `arcade.js` og kjører bare i nettleseren.
+- **Duellen** (én mot én) avgjøres i databasen (`imposter_duel_move`), så ingen kan se den andres trekk eller jukse med poengene.
 - Tabeller og funksjoner heter `imposter_…`, så de kan ligge i et Supabase-prosjekt som brukes til andre ting.
 
 ### Sette opp

@@ -114,6 +114,19 @@
         <button class="btn secondary" id="arcade-back">Back to the game</button>
       </section>
 
+      <!-- Duellen: stein, saks, papir når én impostor og én crew er igjen -->
+      <section id="screen-duel" hidden>
+        <div id="duel-arena"></div>
+        <div id="duel-play" hidden>
+          <div class="rps-buttons" id="rps-buttons">
+            <button type="button" class="rps-btn" data-move="rock"><span>✊</span>Rock</button>
+            <button type="button" class="rps-btn" data-move="paper"><span>✋</span>Paper</button>
+            <button type="button" class="rps-btn" data-move="scissors"><span>✌️</span>Scissors</button>
+          </div>
+        </div>
+        <div class="rps-wait" id="duel-wait"></div>
+      </section>
+
       <!-- Resultat -->
       <section id="screen-result" hidden>
         <div class="status" id="result-status">

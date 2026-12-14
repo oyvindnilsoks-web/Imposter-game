@@ -32,6 +32,8 @@ const PUBLIC_FUNCTIONS = new Set([
   'imposter_next_task',
   'imposter_answer_task',
   'imposter_get_state',
+  'imposter_duel_move',
+  'imposter_duel_random',
 ]);
 
 async function createLocalDatabase() {
