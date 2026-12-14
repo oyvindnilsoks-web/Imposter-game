@@ -65,6 +65,92 @@ window.ImposterFx = (() => {
     enqueue(run, 0);
   }
 
+
+  // ---- Duellen: stein, saks, papir
+  const RPS = { rock: '✊', paper: '✋', scissors: '✌️' };
+  const RPS_NAME = { rock: 'Rock', paper: 'Paper', scissors: 'Scissors' };
+
+  // Stor intro når duellen starter
+  function duelIntro({ a, b }) {
+    enqueue(() => overlay('fx-duel-intro', `<div class="fx-card">
+      <div class="fx-title duel-word">⚔️ DUEL!</div>
+      <div class="fx-faces duel-faces">
+        <div class="duel-in left"><div class="fx-avatar">${a.avatar}</div><b>${esc(a.name)}</b></div>
+        <div class="fx-vs">VS</div>
+        <div class="duel-in right"><div class="fx-avatar">${b.avatar}</div><b>${esc(b.name)}</b></div>
+      </div>
+      <div class="fx-text">One impostor. One crew. Rock, paper, scissors: first to 3 wins!</div>
+    </div>`, 4200), 4200);
+  }
+
+  // Én runde: «Rock, paper, scissors, shoot!», så vises trekkene og hvem som vant
+  function duelRound({ a, b, aMove, bMove, w, title, score }) {
+    const side = (who, player, move) => `<div class="rps-side ${who}${w === who ? ' win' : w !== 'tie' ? ' lose' : ''}">
+        <div class="rps-hand"><span class="rps-fist">✊</span><span class="rps-move">${RPS[move] || '❔'}</span></div>
+        <div class="rps-move-name">${RPS_NAME[move] || ''}</div>
+        <div class="fx-avatar">${player.avatar}</div>
+        <b>${esc(player.name)}</b>
+      </div>`;
+    enqueue(() => overlay(`fx-rps${w === 'tie' ? ' tie' : ''}`, `<div class="fx-card">
+      <div class="rps-chant"><span>Rock</span><span>Paper</span><span>Scissors</span><span class="shoot">Shoot!</span></div>
+      <div class="rps-row">${side('a', a, aMove)}<div class="rps-score">${esc(score)}</div>${side('b', b, bMove)}</div>
+      <div class="fx-title">${esc(title)}</div>
+    </div>`, 4300), 4300);
+  }
+
+  // Arenaen som vises på tavla, lærerskjermen og mobilene mens duellen pågår
+  function duelHtml(state, avatarHtml, { meId = null, calm = false } = {}) {
+    const d = state.duel;
+    if (!d) return '';
+    const byId = new Map(state.players.map((player) => [player.id, player]));
+    const played = new Set(d.played || []);
+    const pips = (n) => [0, 1, 2].map((i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('');
+    const fighter = (id, score, who) => {
+      const player = byId.get(id) || { name: '?', avatar: '❔' };
+      const cls = d.winnerId ? (d.winnerId === id ? ' win' : ' lose') : '';
+      const status = d.winnerId ? (d.winnerId === id ? '🏆 Winner' : '') : played.has(id) ? '✅ Ready' : '🤔 Choosing…';
+      return `<div class="duel-fighter ${who}${cls}${played.has(id) && !d.winnerId ? ' ready' : ''}">
+        <div class="avatar duel-av">${avatarHtml(player)}</div>
+        <b class="duel-name">${esc(player.name)}${id === meId ? ' (you)' : ''}</b>
+        <div class="duel-pips" aria-label="${score} points">${pips(score)}</div>
+        <div class="duel-status">${status}</div>
+      </div>`;
+    };
+    return `<div class="duel-arena${calm ? ' calm' : ''}">
+      <div class="duel-row">${fighter(d.a, d.scoreA, 'a')}<div class="duel-vs">VS</div>${fighter(d.b, d.scoreB, 'b')}</div>
+      <div class="duel-sub">${d.winnerId ? 'The duel is over' : `Round ${d.round} · First to 3 wins`}</div>
+    </div>`;
+  }
+
+  // Spiller av duelleffektene som ikke er vist ennå. `once` hindrer at noe spilles to ganger.
+  function duelEffects({ state, once, keyPrefix, avatarHtml, sound = () => {} }) {
+    const d = state.duel;
+    if (!d) return;
+    const byId = new Map(state.players.map((player) => [player.id, player]));
+    const info = (id) => {
+      const player = byId.get(id) || { name: '?', avatar: '❔' };
+      return { name: player.name, avatar: avatarHtml(player) };
+    };
+    const a = info(d.a);
+    const b = info(d.b);
+    once(`${keyPrefix}duel-${d.a}-${d.b}`, () => {
+      then(() => sound('duel'));
+      duelIntro({ a, b });
+    });
+    let sa = 0;
+    let sb = 0;
+    for (const round of d.history || []) {
+      if (round.w === 'a') sa += 1;
+      if (round.w === 'b') sb += 1;
+      const score = `${sa} – ${sb}`;
+      const title = round.w === 'tie' ? 'Tie! Go again' : `${(round.w === 'a' ? a : b).name} wins round ${round.round}!`;
+      once(`${keyPrefix}duel-${d.a}-${d.b}-${round.round}`, () => {
+        then(() => sound('rps'));
+        duelRound({ a, b, aMove: round.a, bMove: round.b, w: round.w, title, score });
+      });
+    }
+  }
+
   // Vinnershow når spillet er slutt
   function winner({ crew, title, text }) {
     const cls = crew ? 'crew' : 'imp';
@@ -186,5 +272,5 @@ window.ImposterFx = (() => {
       <div class="pot-next">${next} ${shield}</div>`;
   }
 
-  return { reveal, suspense, then, winner, kill, banner, confetti, setupFullscreen, keepAwake, potHtml };
+  return { reveal, suspense, then, winner, duelIntro, duelRound, duelHtml, duelEffects, RPS, RPS_NAME, kill, banner, confetti, setupFullscreen, keepAwake, potHtml };
 })();

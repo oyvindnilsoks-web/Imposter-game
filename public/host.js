@@ -163,7 +163,7 @@
     for (const player of killed) {
       once(`kill-${state.code}-${player.id}`, () => snd.sfx('kill') || fx.kill({ avatar: avatarHtml(player), title: `${player.name} was killed` }));
     }
-    if ((phase === 'result' || phase === 'over') && result) {
+    if ((phase === 'result' || phase === 'duel' || phase === 'over') && result) {
       once(`result-${state.code}-${result.round}`, () => {
         const out = result.eliminatedId ? byId.get(result.eliminatedId) : null;
         const tied = state.players.filter((player) => (result.runoffIds || []).includes(player.id) && !player.eliminated);
@@ -202,6 +202,7 @@
     if (['ready', 'result'].includes(phase) && state.nightResult && !state.nightResult.killedId && !state.nightResult.shielded) {
       once(`morning-${state.code}-${state.nightResult.night}`, () => snd.sfx('morning') || fx.banner('☀️ Morning. Nobody was killed.'));
     }
+    fx.duelEffects({ state, once, keyPrefix: `${state.code}-`, avatarHtml, sound: (name) => snd.sfx(name) });
     if (phase === 'over') once(`over-${state.code}`, () => {
       const crew = state.winner === 'crew';
       fx.then(() => snd.sfx(crew ? 'fanfare' : 'lose'));
@@ -245,6 +246,7 @@
     else if (phase === 'night') setHero('night', `Game ${state.code}`, 'Night', 'The impostors are choosing.');
     else if (phase === 'voting') setHero('orange', `Game ${state.code}`, state.inRunoff ? `Round ${round} · Runoff` : `Round ${round}`, 'The vote is open.');
     else if (phase === 'result') setHero(result.eliminatedId ? 'sage' : 'orange', `Game ${state.code}`, `Round ${round}`, 'Result');
+    else if (phase === 'duel') setHero('orange', `Game ${state.code}`, '⚔️ Duel!', 'Rock, paper, scissors. First to 3 wins.');
     else if (phase === 'over') setHero(crewWon ? 'sage' : 'orange', `Game ${state.code}`, crewWon ? 'Crew wins!' : 'Impostors win!', 'The game is over.');
     else setHero('', `Game ${state.code}`, 'The game has ended', 'Thanks for playing!');
 
@@ -273,7 +275,7 @@
     playEffects(killed);
 
     // Musikk følger fasen. Lyder ved fasebytte spilles bare live, ikke ved omlasting.
-    snd.setMood({ lobby: 'day', ready: 'day', result: 'day', night: 'night', voting: 'vote', over: state.winner === 'crew' ? 'win' : 'lose' }[phase] || null);
+    snd.setMood({ lobby: 'day', ready: 'day', result: 'day', night: 'night', voting: 'vote', duel: 'vote', over: state.winner === 'crew' ? 'win' : 'lose' }[phase] || null);
     if (effectsReady) {
       if (phase === 'lobby' && state.players.length > lastCount) snd.sfx('join');
       if (lastPhase === 'lobby' && phase === 'ready') snd.sfx('start');
@@ -325,6 +327,15 @@
       $('banner-text').textContent = crewWon ? 'All the impostors are out.' : 'The impostors have taken over.';
     }
 
+    // Duellen
+    $('duel-box').hidden = phase !== 'duel';
+    if (phase === 'duel') {
+      const fresh = !$('duel-box').querySelector('.duel-arena');
+      $('duel-box').innerHTML = `<div class="section-title">One against one</div>${fx.duelHtml(state, avatarHtml, { calm: !fresh })}`;
+    } else {
+      $('duel-box').innerHTML = '';
+    }
+
     // Fremdrift under avstemming
     $('vote-progress').hidden = phase !== 'voting';
     if (phase === 'voting') {
@@ -351,13 +362,14 @@
     $('vote-btn').textContent = tied.length && phase === 'result' ? 'Start runoff vote' : `Start round ${round + 1} vote`;
     $('vote-btn').disabled = !canVote;
     $('close-btn').hidden = phase !== 'voting';
+    $('duel-random-btn').hidden = phase !== 'duel';
     $('imp-btn').hidden = phase !== 'ready';
     $('imp-btn').textContent = validPick ? 'Change impostors' : 'Pick impostors';
     $('imp-btn').classList.toggle('secondary', validPick);
     const nightReady = state.activeCount >= 3 && (phase === 'result' || (phase === 'ready' && validPick));
     $('night-start').hidden = !nightReady;
     $('night-end-btn').hidden = phase !== 'night';
-    $('revive-btn').hidden = !(['ready', 'result', 'over'].includes(phase) && state.players.some((player) => player.eliminated));
+    $('revive-btn').hidden = !(['ready', 'result', 'duel', 'over'].includes(phase) && state.players.some((player) => player.eliminated));
     $('kill-btn').hidden = !((phase === 'ready' && validPick) || phase === 'result');
     $('end-btn').hidden = finished || phase === 'night';
     $('again-btn').hidden = !finished;
@@ -370,7 +382,7 @@
     else if (phase === 'result') nextId = canVote ? (nightReady ? 'night-btn' : 'vote-btn') : 'end-btn';
     else if (finished) nextId = 'again-btn';
     for (const id of ['start-btn', 'imp-btn', 'night-btn', 'vote-btn', 'again-btn']) $(id).classList.toggle('next-step', id === nextId);
-    const step = { lobby: 'lobby', ready: validPick ? 'night' : 'pick', night: 'night', voting: 'vote', result: 'result', over: 'result', ended: 'result' }[phase];
+    const step = { lobby: 'lobby', ready: validPick ? 'night' : 'pick', night: 'night', voting: 'vote', result: 'result', duel: 'result', over: 'result', ended: 'result' }[phase];
     for (const li of $('steps').children) {
       li.classList.toggle('on', li.dataset.step === step);
     }
@@ -384,6 +396,7 @@
         : 'Pick the impostors first. Nobody else will see them.';
     } else if (phase === 'night') hint = 'Everyone else keeps quiet. The night ends when most impostors agree, or when the time is up. If they do not agree, nobody is killed.';
     else if (phase === 'voting') hint = 'The vote closes by itself when everyone has voted.';
+    else if (phase === 'duel') hint = 'The two players choose on their phones. Show the board so everyone can watch! If a phone is off, use the random button.';
     else if (phase === 'result' && !canVote) hint = 'Not enough players are left for another vote.';
     $('action-hint').textContent = hint;
 
@@ -664,6 +677,7 @@
   $('start-btn').addEventListener('click', () => act('imposter_start_game'));
   $('vote-btn').addEventListener('click', () => act('imposter_start_vote'));
   $('close-btn').addEventListener('click', () => act('imposter_close_vote'));
+  $('duel-random-btn').addEventListener('click', () => act('imposter_duel_random'));
   $('night-btn').addEventListener('click', async () => {
     try {
       await api.rpc('imposter_start_night', { p_code: info.code, p_host_secret: info.secret, p_seconds: Number($('night-secs').value) });

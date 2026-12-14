@@ -183,7 +183,7 @@
     for (const player of killed) {
       once(`kill-${player.id}`, () => snd.sfx('kill') || fx.kill({ avatar: avatarHtml(player), title: `${player.name} was killed` }));
     }
-    if ((phase === 'result' || phase === 'over') && result) {
+    if ((phase === 'result' || phase === 'duel' || phase === 'over') && result) {
       once(`result-${result.round}`, () => {
         const out = result.eliminatedId ? byId.get(result.eliminatedId) : null;
         const tied = state.players.filter((player) => (result.runoffIds || []).includes(player.id) && !player.eliminated);
@@ -221,6 +221,7 @@
     if (['ready', 'result'].includes(phase) && state.nightResult && !state.nightResult.killedId && !state.nightResult.shielded) {
       once(`morning-${state.nightResult.night}`, () => snd.sfx('morning') || fx.banner('☀️ Morning. Nobody was killed.'));
     }
+    fx.duelEffects({ state, once, keyPrefix: '', avatarHtml, sound: (name) => snd.sfx(name) });
     if (phase === 'over') once('over', () => {
       const crew = state.winner === 'crew';
       fx.then(() => snd.sfx(crew ? 'fanfare' : 'lose'));
@@ -316,12 +317,19 @@
           ${bars ? `<div class="b-bars">${bars}</div>` : ''}
         </div>`;
       }
+      case 'duel':
+        return `<div class="b-scene">
+          <h2 class="b-title">⚔️ Duel!</h2>
+          <p class="b-text">One impostor and one crew are left. Rock, paper, scissors on the phones!</p>
+          ${fx.duelHtml(state, avatarHtml)}
+        </div>`;
       case 'over': {
         const crew = state.winner === 'crew';
         const impostors = state.players.filter((player) => (state.impostorIds || []).includes(player.id));
         return `<div class="b-scene">
           <div class="b-big-emoji">${crew ? '🏆' : '🕵️'}</div>
           <h2 class="b-title b-winner">${crew ? 'The crew wins!' : 'The impostors win!'}</h2>
+          ${state.duel && state.duel.winnerId ? `<div class="b-duel-note">⚔️ ${esc((byId.get(state.duel.winnerId) || {}).name || '')} won the duel ${Math.max(state.duel.scoreA, state.duel.scoreB)}–${Math.min(state.duel.scoreA, state.duel.scoreB)}!</div>` : ''}
           <p class="b-text">${impostors.length === 1 ? 'The impostor was' : 'The impostors were'} …</p>
           <div class="b-faces b-reveal">${impostors.map((player, i) => `<div class="b-face" style="--i:${i}"><div class="avatar">${avatarHtml(player)}</div>${esc(player.name)}</div>`).join('')}</div>
         </div>`;
@@ -361,7 +369,7 @@
   }
 
   // ---------------------------------------------------------------- Tegning
-  const PHASE_LABEL = { lobby: '👋 Lobby', ready: '🎭 Get ready', night: '🌙 Night', voting: '🗳️ Voting', result: '📊 Result', over: '🏁 Game over', ended: '👋 Ended' };
+  const PHASE_LABEL = { duel: '⚔️ Duel', lobby: '👋 Lobby', ready: '🎭 Get ready', night: '🌙 Night', voting: '🗳️ Voting', result: '📊 Result', over: '🏁 Game over', ended: '👋 Ended' };
 
   function render() {
     if (state.series !== series) {
@@ -375,7 +383,7 @@
     const byId = new Map(state.players.map((player) => [player.id, player]));
     const killed = state.players.filter((player) => (state.killedIds || []).includes(player.id));
 
-    const theme = phase === 'night' ? 'night' : phase === 'voting' ? 'vote' : phase === 'over' ? (state.winner === 'crew' ? 'win' : 'lose') : 'day';
+    const theme = phase === 'night' ? 'night' : phase === 'voting' ? 'vote' : phase === 'duel' ? 'duel' : phase === 'over' ? (state.winner === 'crew' ? 'win' : 'lose') : 'day';
     document.body.className = `board-page ${theme}`;
 
     $('b-phase').textContent = PHASE_LABEL[phase] || phase;
@@ -387,12 +395,16 @@
     // Scenen tegnes bare på nytt når noe stort skjer, så animasjonene ikke starter om igjen.
     const runoffKey = state.inRunoff ? (state.candidateIds || []).join(',') : '';
     const photoKey = Object.keys(photos).sort().join(',');
-    const nextStageKey = JSON.stringify([phase, state.round, state.series, state.result, state.winner, runoffKey, state.killedIds, state.nightResult, state.night, phase === 'over' ? state.impostorIds : null, photoKey]);
+    const nextStageKey = JSON.stringify([phase, state.round, state.series, state.result, state.winner, runoffKey, state.killedIds, state.nightResult, state.night, phase === 'over' ? state.impostorIds : null, photoKey, state.duel ? [state.duel.a, state.duel.b, state.duel.winnerId] : null]);
     if (nextStageKey !== stageKey) {
       stageKey = nextStageKey;
       $('stage').innerHTML = stageHtml(byId, killed);
       lastVotes = state.voteCount;
       tickNight();
+    } else if (phase === 'duel') {
+      // Bare arenaen oppdateres (hvem som har valgt, poengene), så inngangen ikke spilles på nytt.
+      const arena = $('stage').querySelector('.duel-arena');
+      if (arena) arena.outerHTML = fx.duelHtml(state, avatarHtml, { calm: true });
     } else if (phase === 'voting') {
       const total = state.activeCount;
       const length = 2 * Math.PI * 54;
@@ -436,7 +448,7 @@
     playEffects(killed, byId);
 
     // Musikk og lyder ved fasebytte (bare live, ikke når tavla åpnes midt i et spill).
-    snd.setMood({ lobby: 'day', ready: 'day', result: 'day', night: 'night', voting: 'vote', over: state.winner === 'crew' ? 'win' : 'lose' }[phase] || null);
+    snd.setMood({ lobby: 'day', ready: 'day', result: 'day', night: 'night', voting: 'vote', duel: 'vote', over: state.winner === 'crew' ? 'win' : 'lose' }[phase] || null);
     if (effectsReady) {
       if (phase === 'lobby' && count > lastCount) snd.sfx('join');
       if (lastPhase === 'lobby' && phase === 'ready') snd.sfx('start');

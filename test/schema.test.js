@@ -58,6 +58,19 @@ async function startVoting(playerCount, impostors = [0]) {
 }
 
 // Lar hver spiller stemme: votes er [velger, valgt]-par.
+// Duellen: spilleren `winner` vinner tre runder på rad (stein mot saks).
+const duelMove = (game, player, move) =>
+  rpc('imposter_duel_move', { p_code: game.code, p_secret: game.players[player].secret, p_move: move });
+async function winDuel(game, winner) {
+  const s = await state(game);
+  assert.equal(s.phase, 'duel', 'a duel should be on');
+  const loser = game.players.findIndex((p) => p.id !== game.players[winner].id && [s.duel.a, s.duel.b].includes(p.id));
+  for (let i = 0; i < 3; i++) {
+    await duelMove(game, winner, 'rock');
+    await duelMove(game, loser, 'scissors');
+  }
+}
+
 async function castAll(game, votes) {
   for (const [voter, target] of votes) await vote(game, voter, target);
 }
@@ -209,6 +222,9 @@ test('the impostors win when they are as many as the crew', async () => {
 
   await host(game, 'imposter_start_vote');
   await castAll(game, [[0, 2], [3, 2], [2, 3]]);
+  // One impostor against one crew member: a duel decides.
+  assert.equal((await state(game)).phase, 'duel');
+  await winDuel(game, 0);
   const after = await state(game);
   assert.equal(after.phase, 'over');
   assert.equal(after.winner, 'impostors');
@@ -382,6 +398,8 @@ test('kills can end the game, like votes do', async () => {
   await kill(crewGone, 1);
   assert.equal((await state(crewGone)).phase, 'ready');
   await kill(crewGone, 2);
+  assert.equal((await state(crewGone)).phase, 'duel');
+  await winDuel(crewGone, 0);
   const lost = await state(crewGone);
   assert.equal(lost.phase, 'over');
   assert.equal(lost.winner, 'impostors');
@@ -608,10 +626,12 @@ test('a night after a vote goes back to the result, and the kill can end the gam
   assert.equal(s.result.round, 1, 'the vote result is kept');
 });
 
-test('the impostors win when a night kill makes them as many as the crew', async () => {
+test('a night kill that leaves one against one starts a duel, and the impostor can win it', async () => {
   const game = await readyGame(3, [0]);
   await startNight(game);
   await pick(game, 0, 1);
+  assert.equal((await state(game)).phase, 'duel');
+  await winDuel(game, 0);
   const s = await state(game);
   assert.equal(s.phase, 'over');
   assert.equal(s.winner, 'impostors');
@@ -636,6 +656,7 @@ test('after the game, the host can start a new round with the same players', asy
   await assert.rejects(host(game, 'imposter_new_round'), /not over yet/);
   await startNight(game);
   await pick(game, 0, 1);
+  await winDuel(game, 0);
   assert.equal((await state(game)).phase, 'over');
   assert.equal((await state(game)).series, 0);
 
@@ -813,6 +834,7 @@ test('the pot starts over with a new round', async () => {
   await startNight(game);
   await solve(game, 2).catch(() => {});
   await pick(game, 0, 1);
+  await winDuel(game, 0);
   assert.equal((await state(game)).phase, 'over');
   await db.query('update imposter_games set pot = 9, pot_level = 1, clue_ids = $2 where code = $1', [game.code, `{${game.players[2].id}}`]);
   await host(game, 'imposter_new_round');
@@ -901,13 +923,13 @@ test('it is not possible during a vote, the night or the lobby', async () => {
   await assert.rejects(revive(game, 1), /between rounds/);
 });
 
-test('a game that ended by a mistaken kill goes on when the player is brought back', async () => {
+test('a duel started by a mistaken kill stops when the player is brought back', async () => {
   const game = await readyGame(3, [0]);
   await startNight(game);
   await pick(game, 0, 1);
   let s = await state(game);
-  assert.equal(s.phase, 'over');
-  assert.equal(s.winner, 'impostors');
+  assert.equal(s.phase, 'duel');
+  assert.equal(s.winner, null);
 
   await revive(game, 1);
   s = await state(game);
@@ -1165,6 +1187,7 @@ test('a new round clears the pot levels, the missions and the cards', async () =
   await setCard(game, 0, 'steal');
   await startNight(game);
   await pick(game, 0, 1);
+  await winDuel(game, 0);
   assert.equal((await state(game)).phase, 'over');
   await db.query('update imposter_games set pot = 9, pot_level = 3, detective_ids = $2, revive_charges = 1, double_vote_ready = true where code = $1', [game.code, `{${game.players[1].id}}`]);
   await host(game, 'imposter_new_round');
@@ -1232,6 +1255,7 @@ test('a new round gives everyone a new look', async () => {
   await ago(game, 1, 30);
   await startNight(game);
   await pick(game, 0, 1);
+  await winDuel(game, 0);
   await host(game, 'imposter_new_round');
   await host(game, 'imposter_start_game');
   await setImpostors(game, [2]);
@@ -1343,4 +1367,113 @@ test('the board view (no keys) never sees secrets before the game is over', asyn
   const over = await state(won);
   assert.equal(over.phase, 'over');
   assert.deepEqual(over.impostorIds, [won.players[0].id]);
+});
+
+// ---------------------------------------------------------------------------
+// Duellen: stein, saks, papir når én impostor og én crew er igjen
+// ---------------------------------------------------------------------------
+
+async function duelGame() {
+  const game = await readyGame(3, [0]);
+  await startNight(game);
+  await pick(game, 0, 1);
+  return game;
+}
+
+test('the duel is between the last two players, and does not say who the impostor is', async () => {
+  const game = await duelGame();
+  const s = await state(game, 2);
+  assert.equal(s.phase, 'duel');
+  assert.deepEqual([s.duel.a, s.duel.b].sort(), [game.players[0].id, game.players[2].id].sort());
+  assert.equal(s.duel.scoreA, 0);
+  assert.equal(s.duel.scoreB, 0);
+  assert.equal(s.duel.round, 1);
+  assert.equal(s.impostorIds, null, 'the impostor is still secret');
+  assert.equal((await state(game)).impostorIds, null);
+});
+
+test('a duel move stays secret until both have played, and cannot be changed', async () => {
+  const game = await duelGame();
+  await duelMove(game, 0, 'rock');
+  await duelMove(game, 0, 'paper');
+  const mine = await state(game, 0);
+  assert.equal(mine.duel.myMove, 'rock', 'the first move counts');
+  assert.deepEqual(mine.duel.played, [game.players[0].id]);
+  const other = await state(game, 2);
+  assert.equal(other.duel.myMove, null);
+  assert.deepEqual(other.duel.played, [game.players[0].id]);
+  assert.equal(JSON.stringify(other).includes('rock'), false, 'the other player cannot see the move');
+  assert.equal(JSON.stringify(await state(game)).includes('rock'), false, 'the board cannot see it either');
+
+  await duelMove(game, 2, 'paper');
+  const after = await state(game, 2);
+  assert.equal(after.duel.round, 2);
+  assert.deepEqual(after.duel.played, []);
+  const last = after.duel.history[0];
+  const side0 = after.duel.a === game.players[0].id ? 'a' : 'b';
+  const side2 = side0 === 'a' ? 'b' : 'a';
+  assert.equal(last[side0], 'rock');
+  assert.equal(last[side2], 'paper');
+  assert.equal(last.w, side2, 'paper beats rock');
+  assert.equal(after.duel[side2 === 'a' ? 'scoreA' : 'scoreB'], 1);
+});
+
+test('only the two players in the duel can play, and only during the duel', async () => {
+  const game = await duelGame();
+  await assert.rejects(duelMove(game, 1, 'rock'), /Only the two players/);
+  await assert.rejects(duelMove(game, 0, 'lizard'), /Invalid choice/);
+  const other = await readyGame(4, [0]);
+  await assert.rejects(duelMove(other, 0, 'rock'), /no duel/);
+});
+
+test('a tie in the duel does not count', async () => {
+  const game = await duelGame();
+  await duelMove(game, 0, 'scissors');
+  await duelMove(game, 2, 'scissors');
+  const s = await state(game);
+  assert.equal(s.duel.history[0].w, 'tie');
+  assert.equal(s.duel.scoreA + s.duel.scoreB, 0);
+  assert.equal(s.duel.round, 2);
+  assert.equal(s.phase, 'duel');
+});
+
+test('first to three wins: the crew wins the duel and the game, and the impostor is out', async () => {
+  const game = await duelGame();
+  // Best of five: 2-2 first, then the crew wins the last one.
+  for (const [imp, crew] of [['rock', 'paper'], ['rock', 'scissors'], ['paper', 'scissors'], ['scissors', 'paper'], ['rock', 'paper']]) {
+    assert.equal((await state(game)).phase, 'duel');
+    await duelMove(game, 0, imp);
+    await duelMove(game, 2, crew);
+  }
+  const s = await state(game);
+  assert.equal(s.phase, 'over');
+  assert.equal(s.winner, 'crew');
+  assert.equal(s.duel.winnerId, game.players[2].id);
+  assert.equal(s.duel.history.length, 5);
+  assert.ok(who(game, s, 0).eliminated, 'the impostor lost the duel');
+  assert.deepEqual(s.impostorIds, [game.players[0].id], 'now everyone can see who it was');
+  await assert.rejects(duelMove(game, 0, 'rock'), /no duel/);
+});
+
+test('the host can play a random move for a player who does not play', async () => {
+  const game = await duelGame();
+  await assert.rejects(
+    rpc('imposter_duel_random', { p_code: game.code, p_host_secret: 'x'.repeat(20) }),
+    /Only the host/,
+  );
+  await duelMove(game, 0, 'rock');
+  await host(game, 'imposter_duel_random');
+  const s = await state(game);
+  assert.equal(s.duel.history.length, 1);
+  const side0 = s.duel.a === game.players[0].id ? 'a' : 'b';
+  assert.equal(s.duel.history[0][side0], 'rock', 'the move that was in stays');
+});
+
+test('players who are out keep their table during the duel, and a new round clears the duel', async () => {
+  const game = await duelGame();
+  assert.ok((await state(game, 1)).ghost, 'the player who is out still has the table');
+  await winDuel(game, 2);
+  await host(game, 'imposter_new_round');
+  const s = await state(game);
+  assert.equal(s.duel, null);
 });

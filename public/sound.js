@@ -194,6 +194,21 @@ window.ImposterSound = (() => {
       snare(t + hits * 0.05 + 0.02, 0.5, 6000, 1.1);
       thud(t + hits * 0.05 + 0.02, 0.4);
     },
+    // Duellen starter: sverdsus og to slag
+    duel: (t) => {
+      swoosh(t, 0.5, 600, 4000, 0.14);
+      swoosh(t + 0.35, 0.5, 4000, 600, 0.14);
+      thud(t + 0.8, 0.5);
+      snare(t + 0.8, 0.4, 5000, 0.6);
+      [55, 58, 62].forEach((note, i) => tone({ note, start: t + 1 + i * 0.15, length: 0.6, type: 'sawtooth', gain: 0.06, to: sfxBus }));
+    },
+    // «Rock, paper, scissors, shoot!»: tre slag og et smell når hendene vises
+    rps: (t) => {
+      [0, 0.45, 0.9].forEach((at) => { thud(t + at, 0.25); tone({ note: 72, start: t + at, length: 0.12, type: 'square', gain: 0.05, to: sfxBus }); });
+      snare(t + 1.35, 0.45, 4000, 0.5);
+      tone({ note: 84, start: t + 1.35, length: 0.4, type: 'triangle', gain: 0.12, to: sfxBus });
+      [79, 84, 88].forEach((note, i) => tone({ note, start: t + 1.75 + i * 0.08, length: 0.5, type: 'triangle', gain: 0.09, to: sfxBus }));
+    },
     // Fanfare for vinnerne
     fanfare: (t) => {
       [[67, 0], [67, 0.14], [67, 0.28], [72, 0.42]].forEach(([note, at]) => tone({ note, start: t + at, length: 0.3, type: 'sawtooth', gain: 0.07, to: sfxBus }));

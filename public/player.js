@@ -4,7 +4,7 @@
   const api = window.ImposterApi;
   const fx = window.ImposterFx;
   const $ = (id) => document.getElementById(id);
-  const SCREENS = ['join', 'wait', 'vote', 'night', 'task', 'hangman', 'arcade', 'result'];
+  const SCREENS = ['join', 'wait', 'vote', 'night', 'task', 'hangman', 'arcade', 'duel', 'result'];
 
   let state = null; // tilstanden fra databasen
   let photos = {}; // spillerens id -> bilde, delt live og aldri lagret
@@ -24,6 +24,11 @@
   let holding = false;
   let hangmanOpen = false;
   let arcadeOpen = false; // et av de andre arkadespillene er åpent
+  // Duellen
+  let duelRounds = -1;
+  let duelLockUntil = 0;
+  let duelSending = false;
+  let duelTimer = null;
   const arcade = window.ImposterArcade;
   let suspectPick = null; // crew: den du mistenker i natt (bare lokalt, sendes aldri)
   let usedIndexes = []; // hvilke ordknapper som er brukt, i samme rekkefølge som built
@@ -410,7 +415,7 @@
     if (phase === 'voting') {
       once(`vote-${state.code}-${state.round}`, () => fx.banner(state.inRunoff ? '⚔️ Runoff vote!' : '🗳️ Time to vote!'));
     }
-    if ((phase === 'result' || phase === 'over') && result) {
+    if ((phase === 'result' || phase === 'duel' || phase === 'over') && result) {
       once(`result-${state.code}-${result.round}`, () => {
         const out = result.eliminatedId ? byId.get(result.eliminatedId) : null;
         const tied = state.players.filter((player) => (result.runoffIds || []).includes(player.id) && !player.eliminated);
@@ -420,6 +425,7 @@
         else fx.reveal({ avatars: ['🤝'], title: 'Tie', text: 'Nobody was voted out' });
       });
     }
+    fx.duelEffects({ state, once, keyPrefix: `${state.code}-`, avatarHtml });
     if (phase === 'over') once(`over-${state.code}`, () => {
       const crew = state.winner === 'crew';
       fx.confetti({ dark: !crew });
@@ -446,6 +452,7 @@
 
     const phase = state.phase;
     const title = `Round ${state.round}`;
+    if (phase !== 'duel') duelRounds = -1;
     const killedSelf = self.eliminated && (state.killedIds || []).includes(self.id);
 
     // Hvem som er drept før denne avstemmingen
@@ -473,7 +480,7 @@
     lastOut = outNow;
     playEffects(self, killed);
     // De som er ute får en lenke til Glosemester, mens spillet pågår
-    $('out-note').hidden = !(self.eliminated && ['ready', 'night', 'voting', 'result'].includes(phase));
+    $('out-note').hidden = !(self.eliminated && ['ready', 'night', 'voting', 'result', 'duel'].includes(phase));
 
     // Knappen for å se rollen sin finnes når læreren har lagret impostorene
     // Rollen kan bare ses én gang, før første avstemming. Databasen avgjør.
@@ -531,6 +538,8 @@
     } else if (phase === 'result') {
       setHero(state.result.eliminatedId ? 'sage' : 'orange', title, 'Result', self.eliminated ? 'You are out of the game' : 'You are still in');
       renderResult(self);
+    } else if (phase === 'duel') {
+      renderDuel(self);
     } else if (phase === 'over') {
       const crewWon = state.winner === 'crew';
       setHero(crewWon ? 'sage' : 'orange', `Game ${state.code}`, crewWon ? 'Crew wins!' : 'Impostors win!', 'The game is over.');
@@ -679,6 +688,59 @@
       <div class="pot-track"><div class="pot-fill" style="width:${Math.min(100, (comeback.points / comeback.goal) * 100)}%"></div></div>
       <div class="pot-next">Every right answer is a point for you. At ${comeback.goal} you are back in the game.</div>`;
   }
+
+  // ---- Duellen: de to som er igjen spiller stein, saks, papir. De andre ser på.
+
+  function renderDuel(self) {
+    const d = state.duel;
+    if (!d) return;
+    const inDuel = !self.eliminated && [d.a, d.b].includes(self.id);
+    const other = state.players.find((player) => [d.a, d.b].includes(player.id) && player.id !== self.id);
+    setHero('orange', `Game ${state.code}`, '⚔️ Duel!', inDuel ? 'Rock, paper, scissors. First to 3 wins!' : 'Two players are left. Watch the duel!');
+    show('duel');
+
+    // Når en runde er avgjort, vent til animasjonen er ferdig før neste valg.
+    const rounds = (d.history || []).length;
+    if (duelRounds >= 0 && rounds > duelRounds) duelLockUntil = Date.now() + 4600;
+    // Duellen startet akkurat nå: vent til introen er vist.
+    if (duelRounds < 0 && rounds === 0 && effectsReady) duelLockUntil = Date.now() + 7500;
+    duelRounds = rounds;
+    const waiting = Date.now() < duelLockUntil;
+    clearTimeout(duelTimer);
+    if (waiting) duelTimer = setTimeout(() => { lastKey = ''; view(); }, duelLockUntil - Date.now() + 50);
+
+    const fresh = !$('duel-arena').querySelector('.duel-arena');
+    $('duel-arena').innerHTML = fx.duelHtml(state, avatarHtml, { meId: self.id, calm: !fresh });
+    $('duel-play').hidden = !inDuel;
+    const mine = d.myMove;
+    for (const button of $('rps-buttons').querySelectorAll('.rps-btn')) {
+      button.classList.toggle('picked', button.dataset.move === mine);
+      button.disabled = Boolean(mine) || waiting || duelSending;
+    }
+    const wait = $('duel-wait');
+    wait.classList.toggle('locked', Boolean(mine));
+    if (!inDuel) wait.textContent = 'The winner wins the game for their team. Look at the board!';
+    else if (waiting) wait.textContent = 'Get ready for the next round …';
+    else if (mine) wait.textContent = `Locked in! Waiting for ${other ? other.name : 'the other player'} …`;
+    else wait.textContent = `Round ${d.round}: choose fast, and keep it secret!`;
+  }
+
+  $('rps-buttons').addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-move]');
+    if (!button || button.disabled || !state || !state.duel || state.duel.myMove) return;
+    duelSending = true;
+    // Vis valget med en gang
+    state = { ...state, duel: { ...state.duel, myMove: button.dataset.move, played: [...(state.duel.played || []), state.meId] } };
+    lastKey = '';
+    view();
+    try {
+      await api.rpc('imposter_duel_move', { p_code: session.code, p_secret: session.secret, p_move: button.dataset.move });
+    } catch (error) {
+      toast(error.message);
+    }
+    duelSending = false;
+    watcher.refresh();
+  });
 
   // Tabellen: de som er ute velger hvem de tror er impostor og ser en live oversikt. Ingen andre ser den.
   function renderGhostBox(self) {

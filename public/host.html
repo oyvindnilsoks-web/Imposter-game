@@ -63,6 +63,9 @@
           </div>
         </div>
 
+        <!-- Duellen: stein, saks, papir når én impostor og én crew er igjen -->
+        <div class="duel-box" id="duel-box" hidden></div>
+
         <div id="vote-progress" hidden>
           <div class="section-title">Vote <span id="vote-progress-text"></span></div>
           <div class="progress"><div id="vote-progress-bar"></div></div>
@@ -85,6 +88,7 @@
         <button class="btn secondary" id="revive-btn" hidden>💚 Bring someone back</button>
         <button class="btn" id="vote-btn" hidden></button>
         <button class="btn secondary" id="close-btn" hidden>Close vote now</button>
+        <button class="btn secondary" id="duel-random-btn" hidden>🎲 Random move for anyone who has not chosen</button>
         <div class="hint" id="action-hint"></div>
         <a class="board-link" id="board-link" target="_blank" rel="noopener" hidden>📺 Show the game on the board <span id="board-url"></span></a>
         <button class="link-btn" id="end-btn" hidden>End game</button>
