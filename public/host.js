@@ -167,7 +167,8 @@
       once(`result-${state.code}-${result.round}`, () => {
         const out = result.eliminatedId ? byId.get(result.eliminatedId) : null;
         const tied = state.players.filter((player) => (result.runoffIds || []).includes(player.id) && !player.eliminated);
-        snd.sfx(out ? 'out' : 'tie');
+        fx.suspense({ sound: () => snd.sfx('drumroll') });
+        fx.then(() => snd.sfx(out ? 'out' : 'tie'));
         if (out) fx.reveal({ avatars: [avatarHtml(out)], title: `${out.name} is out!`, text: `Got the most votes (${result.counts[out.id]})` });
         else if (tied.length >= 2) fx.reveal({ avatars: tied.map((player) => avatarHtml(player)), title: 'Tie!', text: 'A runoff vote is next' });
         else fx.reveal({ avatars: ['🤝'], title: 'Tie', text: 'Nobody was voted out' });
@@ -201,7 +202,12 @@
     if (['ready', 'result'].includes(phase) && state.nightResult && !state.nightResult.killedId && !state.nightResult.shielded) {
       once(`morning-${state.code}-${state.nightResult.night}`, () => snd.sfx('morning') || fx.banner('☀️ Morning. Nobody was killed.'));
     }
-    if (phase === 'over') once(`over-${state.code}`, () => snd.sfx(state.winner === 'crew' ? 'win' : 'lose') || fx.confetti({ dark: state.winner !== 'crew' }));
+    if (phase === 'over') once(`over-${state.code}`, () => {
+      const crew = state.winner === 'crew';
+      fx.then(() => snd.sfx(crew ? 'fanfare' : 'lose'));
+      fx.confetti({ dark: !crew });
+      fx.winner({ crew, title: crew ? 'The crew wins!' : 'The impostors win!', text: crew ? 'All the impostors are out.' : 'The impostors fooled everyone!' });
+    });
   }
 
   function render() {
@@ -357,11 +363,24 @@
     $('again-btn').hidden = !finished;
     $('new-btn').hidden = !finished;
 
+    // Neste steg: én knapp lyser, så læreren alltid ser hva som er lurt å trykke på
+    let nextId = null;
+    if (phase === 'lobby') nextId = 'start-btn';
+    else if (phase === 'ready') nextId = validPick ? (nightReady ? 'night-btn' : 'vote-btn') : 'imp-btn';
+    else if (phase === 'result') nextId = canVote ? (nightReady ? 'night-btn' : 'vote-btn') : 'end-btn';
+    else if (finished) nextId = 'again-btn';
+    for (const id of ['start-btn', 'imp-btn', 'night-btn', 'vote-btn', 'again-btn']) $(id).classList.toggle('next-step', id === nextId);
+    const step = { lobby: 'lobby', ready: validPick ? 'night' : 'pick', night: 'night', voting: 'vote', result: 'result', over: 'result', ended: 'result' }[phase];
+    for (const li of $('steps').children) {
+      li.classList.toggle('on', li.dataset.step === step);
+    }
+    $('steps').hidden = finished;
+
     let hint = '';
     if (phase === 'lobby' && !enoughToStart) hint = `You need at least ${state.minPlayers} players to start (${state.players.length}/${state.minPlayers}).`;
     else if (phase === 'ready') {
       hint = validPick
-        ? `${impostorIds.length} ${impostorIds.length === 1 ? 'impostor' : 'impostors'} saved. They are not shown on this screen. Players can now look at their role once, before the first vote: they hold a button on their own screen. You can start the night, so the impostors choose who to kill, or just open the vote.`
+        ? `✅ ${impostorIds.length} ${impostorIds.length === 1 ? 'impostor' : 'impostors'} saved (hidden here). Players can peek at their role once. Next: start the night, or open the vote.`
         : 'Pick the impostors first. Nobody else will see them.';
     } else if (phase === 'night') hint = 'Everyone else keeps quiet. The night ends when most impostors agree, or when the time is up. If they do not agree, nobody is killed.';
     else if (phase === 'voting') hint = 'The vote closes by itself when everyone has voted.';

@@ -178,7 +178,7 @@ Ingen sitter og kjeder seg. De som er ute, enten stemt ut eller drept, kan:
 
 - **📝 Earn points for the team**: løse oppgaver som fyller potten.
 - **👻 Who is the impostor?**: gjette hvem som er impostor sammen med de andre som er ute, i en live oversikt. Den påvirker ikke spillet, og de som er med ser den aldri.
-- **🎮 Hangman**: gjette engelske ord, uten poeng.
+- **🎮 Arcade**: fire små engelske ordspill rett på mobilen, bare for moro og uten poeng i spillet: **Hangman** (gjett ordet), **Word Scramble** (sett bokstavene i riktig rekkefølge), **Memory Match** (finn bildet og ordet som hører sammen) og **Emoji Quiz** (velg ordet som passer til bildet). Eleven samler ⭐ stjerner for moro skyld. Ingenting sendes til databasen, og stjernene forsvinner når siden lukkes.
 - **Earn your way back**: de **to første crew-spillerne** som går ut, kan komme tilbake ved å løse 20 riktige oppgaver. Det gjelder ikke impostorer, og bare én gang per spiller.
 - **Glosemester**: en lenke til glosetrening mens de venter.
 
@@ -233,6 +233,8 @@ Tavla er bare tilskuer: den bruker ingen nøkler, så den kan aldri vise hvem so
 
 **Lyd:** tavla kan også spille musikk og effekter (🔊). Slå lyden på bare ett sted, ellers dobbelt opp.
 
+**Gameshow-effekter:** før resultatet vises kommer en trommevirvel med «The votes are in…», og avsløringen skjer i lyskasterne. Når spillet er slutt kommer et vinnershow med pokal og konfetti. De siste ti sekundene av natten blir nedtellingen stor og rød og slår i takt. Har maskinen «reduser bevegelse» på, hoppes animasjonene over.
+
 <p>
   <img src="docs/skjermbilder/tavle-lobby.webp" alt="Tavlevisningen i lobbyen med stor QR-kode" width="49%">
   <img src="docs/skjermbilder/tavle-natt.webp" alt="Tavlevisningen om natten med nedtelling" width="49%">
@@ -243,6 +245,8 @@ Tavla er bare tilskuer: den bruker ingen nøkler, så den kan aldri vise hvem so
 ---
 
 ## Lærerens verktøykasse
+
+Øverst på lærerskjermen viser en stegviser hvor i runden dere er (**1. Join → 2. Pick → 3. Night → 4. Vote → 5. Result**), og knappen som er det naturlige neste steget lyser og pulserer. Du kan fortsatt trykke på de andre knappene.
 
 | Knapp | Hva den gjør |
 |---|---|
@@ -294,6 +298,8 @@ Nei, bare i lobbyen. Kommer noen for sent, kan de bli med i neste runde: trykk *
 - **Nettsiden** (`public/`) er rene statiske filer uten byggesteg, publisert på Netlify.
 - **Databasen** er Supabase. All spillogikk ligger som SQL-funksjoner i `supabase/schema.sql`: hvem som får bli med, roller, stemmetelling, natt, pott, oppdrag og utkastelse. Nettleseren kan ikke lese hemmeligheter, andres stemmer eller endre tabeller direkte.
 - **Live-oppdatering** går via Supabase Realtime, og sidene sjekker i tillegg hvert 3. sekund. Spillet fungerer derfor også om Realtime skulle være av.
+- **Utseendet** ligger i `styles.css` (oppsett) og `show.css` (gameshow-temaet: farger, skrifttypen Bungee, lyskastere, lyspærer og 3D-knapper). `board.css` er tavlevisningen.
+- **Arkaden** for de som er ute ligger i `arcade.js` og kjører bare i nettleseren.
 - Tabeller og funksjoner heter `imposter_…`, så de kan ligge i et Supabase-prosjekt som brukes til andre ting.
 
 ### Sette opp

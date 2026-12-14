@@ -131,6 +131,24 @@ window.ImposterSound = (() => {
     src.stop(start + length + 0.05);
   }
 
+  // Kort trommeslag (støy gjennom et filter), brukt i trommevirvelen
+  function snare(start, gain, freq = 1800, length = 0.07) {
+    const src = ctx.createBufferSource();
+    const filter = ctx.createBiquadFilter();
+    const env = ctx.createGain();
+    src.buffer = noise;
+    filter.type = 'bandpass';
+    filter.frequency.value = freq;
+    filter.Q.value = 0.8;
+    env.gain.setValueAtTime(gain, start);
+    env.gain.exponentialRampToValueAtTime(0.0001, start + length);
+    src.connect(filter);
+    filter.connect(env);
+    env.connect(sfxBus);
+    src.start(start, Math.random() * 0.5);
+    src.stop(start + length + 0.02);
+  }
+
   // ---- lydeffekter
   const EFFECTS = {
     join: (t) => {
@@ -169,6 +187,19 @@ window.ImposterSound = (() => {
       tone({ note: 64, start: t + 0.3, length: 0.6, type: 'triangle', gain: 0.12, to: sfxBus });
     },
     win: (t) => [60, 64, 67, 72, 76, 79].forEach((note, i) => tone({ note, start: t + i * 0.12, length: 1.1, type: 'triangle', gain: 0.13, to: sfxBus })),
+    // Trommevirvel som bygger seg opp, og et cymbalslag til slutt (ca. 2,2 sekunder)
+    drumroll: (t) => {
+      const hits = 40;
+      for (let i = 0; i < hits; i++) snare(t + i * 0.05, 0.04 + (i / hits) * 0.22);
+      snare(t + hits * 0.05 + 0.02, 0.5, 6000, 1.1);
+      thud(t + hits * 0.05 + 0.02, 0.4);
+    },
+    // Fanfare for vinnerne
+    fanfare: (t) => {
+      [[67, 0], [67, 0.14], [67, 0.28], [72, 0.42]].forEach(([note, at]) => tone({ note, start: t + at, length: 0.3, type: 'sawtooth', gain: 0.07, to: sfxBus }));
+      [72, 76, 79, 84].forEach((note) => tone({ note, start: t + 0.62, length: 1.4, type: 'triangle', gain: 0.1, to: sfxBus }));
+      snare(t + 0.62, 0.35, 6000, 0.9);
+    },
     lose: (t) => {
       [57, 53, 50, 45].forEach((note, i) => tone({ note, start: t + i * 0.3, length: 1.2, type: 'sawtooth', gain: 0.06, to: sfxBus }));
       thud(t + 0.9, 0.35);

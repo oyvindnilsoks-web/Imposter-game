@@ -6,10 +6,11 @@
   <title>The Impostor</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/show.css">
   <link rel="manifest" href="/manifest.json">
-  <meta name="theme-color" content="#5e6e4f">
+  <meta name="theme-color" content="#120a2e">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -104,7 +105,13 @@
         <div class="hm-keys" id="hm-keys"></div>
         <div class="task-feedback" id="hm-msg"></div>
         <button class="btn orange" id="hm-next" hidden>Next word</button>
-        <button class="btn secondary" id="hm-back">Back</button>
+        <button class="btn secondary" id="hm-back">Back to the game</button>
+      </section>
+
+      <!-- Arkaden: flere små ordspill for de som er ute (arcade.js). Gir ingen poeng. -->
+      <section id="screen-arcade" hidden>
+        <div id="arcade-root"></div>
+        <button class="btn secondary" id="arcade-back">Back to the game</button>
       </section>
 
       <!-- Resultat -->
@@ -138,6 +145,7 @@
   <script src="/vendor/supabase.js"></script>
   <script src="/api.js"></script>
   <script src="/fx.js"></script>
+  <script src="/arcade.js"></script>
   <script src="/player.js"></script>
 </body>
 </html>

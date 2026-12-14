@@ -187,7 +187,8 @@
       once(`result-${result.round}`, () => {
         const out = result.eliminatedId ? byId.get(result.eliminatedId) : null;
         const tied = state.players.filter((player) => (result.runoffIds || []).includes(player.id) && !player.eliminated);
-        snd.sfx(out ? 'out' : 'tie');
+        fx.suspense({ sound: () => snd.sfx('drumroll') });
+        fx.then(() => snd.sfx(out ? 'out' : 'tie'));
         if (out) fx.reveal({ avatars: [avatarHtml(out)], title: `${out.name} is out!`, text: `Got the most votes (${result.counts[out.id]})` });
         else if (tied.length >= 2) fx.reveal({ avatars: tied.map((player) => avatarHtml(player)), title: 'Tie!', text: 'A runoff vote is next' });
         else fx.reveal({ avatars: ['🤝'], title: 'Tie', text: 'Nobody was voted out' });
@@ -220,7 +221,12 @@
     if (['ready', 'result'].includes(phase) && state.nightResult && !state.nightResult.killedId && !state.nightResult.shielded) {
       once(`morning-${state.nightResult.night}`, () => snd.sfx('morning') || fx.banner('☀️ Morning. Nobody was killed.'));
     }
-    if (phase === 'over') once('over', () => snd.sfx(state.winner === 'crew' ? 'win' : 'lose') || fx.confetti({ dark: state.winner !== 'crew' }));
+    if (phase === 'over') once('over', () => {
+      const crew = state.winner === 'crew';
+      fx.then(() => snd.sfx(crew ? 'fanfare' : 'lose'));
+      fx.confetti({ dark: !crew });
+      fx.winner({ crew, title: crew ? 'The crew wins!' : 'The impostors win!', text: crew ? 'All the impostors are out.' : 'The impostors fooled everyone!' });
+    });
   }
 
   // ---------------------------------------------------------------- Scenene
