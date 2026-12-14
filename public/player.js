@@ -4,7 +4,7 @@
   const api = window.ImposterApi;
   const fx = window.ImposterFx;
   const $ = (id) => document.getElementById(id);
-  const SCREENS = ['join', 'wait', 'vote', 'night', 'task', 'hangman', 'result'];
+  const SCREENS = ['join', 'wait', 'vote', 'night', 'task', 'hangman', 'arcade', 'result'];
 
   let state = null; // tilstanden fra databasen
   let photos = {}; // spillerens id -> bilde, delt live og aldri lagret
@@ -23,6 +23,8 @@
   let roleTimer = null;
   let holding = false;
   let hangmanOpen = false;
+  let arcadeOpen = false; // et av de andre arkadespillene er åpent
+  const arcade = window.ImposterArcade;
   let suspectPick = null; // crew: den du mistenker i natt (bare lokalt, sendes aldri)
   let usedIndexes = []; // hvilke ordknapper som er brukt, i samme rekkefølge som built
   let watcher = null;
@@ -88,6 +90,8 @@
     $('out-note').hidden = true;
     $('ghost-box').hidden = true;
     hangmanOpen = false;
+    arcadeOpen = false;
+    arcade.stop();
     $('role-peek').hidden = true;
     document.body.classList.remove('has-peek');
     hideRole();
@@ -410,12 +414,17 @@
       once(`result-${state.code}-${result.round}`, () => {
         const out = result.eliminatedId ? byId.get(result.eliminatedId) : null;
         const tied = state.players.filter((player) => (result.runoffIds || []).includes(player.id) && !player.eliminated);
+        fx.suspense();
         if (out) fx.reveal({ avatars: [avatarHtml(out)], title: out.id === self.id ? 'You are out!' : `${out.name} is out!`, text: 'Most votes' });
         else if (tied.length >= 2) fx.reveal({ avatars: tied.map((player) => avatarHtml(player)), title: 'Tie!', text: 'A runoff vote is next' });
         else fx.reveal({ avatars: ['🤝'], title: 'Tie', text: 'Nobody was voted out' });
       });
     }
-    if (phase === 'over') once(`over-${state.code}`, () => fx.confetti({ dark: state.winner !== 'crew' }));
+    if (phase === 'over') once(`over-${state.code}`, () => {
+      const crew = state.winner === 'crew';
+      fx.confetti({ dark: !crew });
+      fx.winner({ crew, title: crew ? 'The crew wins!' : 'The impostors win!', text: crew ? 'All the impostors are out.' : 'The impostors fooled everyone!' });
+    });
   }
 
   function render() {
@@ -538,19 +547,21 @@
     }
     // Det felles potten og oppgavene
     const showPot = Boolean(state.pot) && ['ready', 'night', 'voting', 'result'].includes(phase);
-    $('pot').hidden = !showPot || taskOpen || hangmanOpen;
+    $('pot').hidden = !showPot || taskOpen || hangmanOpen || arcadeOpen;
     $('pot').innerHTML = showPot ? fx.potHtml(state.pot) : '';
     if (taskOpen && !state.canTask) closeTask();
-    $('task-btn').hidden = !state.canTask || taskOpen || !$('screen-night').hidden || hangmanOpen;
+    $('task-btn').hidden = !state.canTask || taskOpen || !$('screen-night').hidden || hangmanOpen || arcadeOpen;
     $('task-btn').textContent = state.comeback ? '📝 Earn your way back' : '📝 Earn points for the team';
     if (taskOpen) {
       $('task-pot').innerHTML = comebackHtml() || fx.potHtml(state.pot);
       show('task');
     }
     // De som er ute: tabellen, veien tilbake og galgespill
-    if (hangmanOpen && !self.eliminated) hangmanOpen = false;
+    if ((hangmanOpen || arcadeOpen) && !self.eliminated) closeArcade(false);
     renderGhostBox(self);
     if (hangmanOpen) show('hangman');
+    if (arcadeOpen) show('arcade');
+    $('out-note').hidden = $('out-note').hidden || hangmanOpen || arcadeOpen;
     effectsReady = true;
     for (const key of pendingSeen) seen.add(key);
     pendingSeen = [];
@@ -672,7 +683,7 @@
   // Tabellen: de som er ute velger hvem de tror er impostor og ser en live oversikt. Ingen andre ser den.
   function renderGhostBox(self) {
     const box = $('ghost-box');
-    const visible = Boolean(state.ghost) && self.eliminated && !taskOpen && !hangmanOpen;
+    const visible = Boolean(state.ghost) && self.eliminated && !taskOpen && !hangmanOpen && !arcadeOpen;
     box.hidden = !visible;
     if (!visible) return;
     const counts = state.ghost.counts || {};
@@ -683,7 +694,8 @@
     const comeback = state.comeback
       ? `<div class="comeback">${comebackHtml() ? `<div class="pot">${comebackHtml()}</div>` : ''}</div>`
       : '';
-    box.innerHTML = `<h3>👻 Who is the impostor?</h3>
+    box.innerHTML = `<div class="arcade-menu">${arcade.menuHtml()}</div>
+      <h3>👻 Who is the impostor?</h3>
       <p>Only players who are out can see this table. It does not change the game.</p>
       ${comeback}
       <ul class="list grid" id="ghost-list">${targets.map((player, index) => `<li><button type="button" class="row choice${state.ghost.mine === player.id ? ' selected' : ''}" style="--i:${index}" data-id="${esc(player.id)}">
@@ -692,12 +704,12 @@
         <div class="name">${esc(player.name)}</div>
         ${counts[player.id] ? `<span class="pill soft">${counts[player.id]}</span>` : ''}
         <span class="radio"></span>
-      </button></li>`).join('')}</ul>
-      <button type="button" class="btn secondary" id="hangman-btn">🎮 Play Hangman</button>`;
+      </button></li>`).join('')}</ul>`;
   }
 
   $('ghost-box').addEventListener('click', async (event) => {
-    if (event.target.closest('#hangman-btn')) return openHangman();
+    const tile = event.target.closest('[data-game]');
+    if (tile) return openArcade(tile.dataset.game);
     const button = event.target.closest('#ghost-list .choice');
     if (!button || !state || !state.ghost) return;
     const target = button.dataset.id;
@@ -721,14 +733,7 @@
   });
 
   // ---- Galgespill (bare for moro, ingen poeng)
-  const HANGMAN_WORDS = [
-    ['apple', '🍎'], ['house', '🏠'], ['water', '💧'], ['happy', '😀'], ['green', '🟢'], ['sun', '☀️'], ['moon', '🌙'],
-    ['tree', '🌳'], ['book', '📖'], ['bread', '🍞'], ['fish', '🐟'], ['horse', '🐴'], ['music', '🎵'], ['school', '🏫'],
-    ['friend', '🤝'], ['pizza', '🍕'], ['train', '🚆'], ['rabbit', '🐰'], ['banana', '🍌'], ['orange', '🍊'], ['flower', '🌸'],
-    ['winter', '❄️'], ['summer', '🏖️'], ['bicycle', '🚲'], ['teacher', '🧑‍🏫'], ['kitchen', '🍳'], ['window', '🪟'], ['clock', '🕒'],
-    ['pencil', '✏️'], ['cheese', '🧀'], ['cloud', '☁️'], ['rain', '🌧️'], ['chair', '🪑'], ['mountain', '⛰️'], ['rocket', '🚀'],
-    ['guitar', '🎸'], ['butter', '🧈'], ['carrot', '🥕'], ['monkey', '🐵'], ['spider', '🕷️'], ['island', '🏝️'], ['bridge', '🌉'],
-  ];
+  const HANGMAN_WORDS = arcade.WORDS;
   const hangman = { word: '', hint: '', guessed: new Set(), wrong: 0, last: -1 };
   const LIVES = 6;
 
@@ -767,10 +772,28 @@
   }
 
   function closeHangman() {
+    closeArcade();
+  }
+
+  // De andre arkadespillene tegnes av arcade.js i sin egen skjerm
+  function openArcade(id) {
+    if (id === 'hangman') return openHangman();
+    arcadeOpen = true;
+    arcade.start(id, $('arcade-root'));
+    lastKey = '';
+    view();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function closeArcade(redraw = true) {
     hangmanOpen = false;
+    arcadeOpen = false;
+    arcade.stop();
+    if (!redraw) return;
     lastKey = '';
     view();
   }
+  $('arcade-back').addEventListener('click', () => closeArcade());
 
   $('hm-keys').addEventListener('click', (event) => {
     const button = event.target.closest('[data-letter]');
@@ -779,6 +802,7 @@
     hangman.guessed.add(letter);
     if (!hangman.word.includes(letter)) hangman.wrong += 1;
     drawHangman();
+    if ([...hangman.word].every((l) => hangman.guessed.has(l))) arcade.win();
   });
   $('hm-next').addEventListener('click', newHangmanWord);
   $('hm-back').addEventListener('click', closeHangman);

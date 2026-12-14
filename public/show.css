@@ -1,0 +1,421 @@
+/* ================================================================== */
+/* Gameshow-tema. Lastes etter styles.css (og board.css på tavla), så  */
+/* det legger seg oppå det gamle utseendet uten å endre oppsettet:    */
+/* mørk scene med lyskastere, lyspære-skilt, gull og neon, og blanke  */
+/* 3D-knapper. Innholdskortene er fortsatt lyse, så teksten er lett å */
+/* lese for elevene.                                                  */
+/* ================================================================== */
+
+:root {
+  --show-bg1: #2a1559;
+  --show-bg2: #120a2e;
+  --show-bg3: #07051a;
+  --gold: #ffcc33;
+  --gold-dark: #c78a00;
+  --pink: #ff3d8b;
+  --pink-dark: #b8165c;
+  --violet: #7b3cff;
+  --violet-dark: #4a1fb0;
+  --cyan: #2de2e6;
+  --bulb: #ffe9a8;
+  --display: 'Bungee', 'Poppins', system-ui, sans-serif;
+  --orange: #ffb320;
+  --mustard: #ffd25e;
+  --brown: #3b1f78;
+  --line: #ece4fb;
+  --card: #f5f1fd;
+  --muted: #7d7396;
+  --ink: #23153f;
+  --shadow: 0 18px 50px rgba(5, 2, 20, 0.45);
+}
+
+/* ---- Scenen: mørk bakgrunn med to lyskastere som sveiper ---- */
+body:not(.board-page) {
+  background:
+    radial-gradient(70% 45% at 50% 108%, rgba(255, 61, 139, 0.28), transparent 70%),
+    radial-gradient(120% 80% at 50% 0%, var(--show-bg1) 0%, var(--show-bg2) 55%, var(--show-bg3) 100%);
+  background-attachment: fixed;
+}
+body:not(.board-page)::before,
+body:not(.board-page)::after {
+  content: '';
+  position: fixed;
+  top: -20vh;
+  z-index: -1;
+  width: 46vmax;
+  height: 140vh;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 236, 170, 0.22), rgba(255, 236, 170, 0) 85%);
+  clip-path: polygon(46% 0, 54% 0, 100% 100%, 0 100%);
+  transform-origin: 50% 0;
+  filter: blur(6px);
+}
+body:not(.board-page)::before { left: -12vmax; animation: show-sweep 9s ease-in-out infinite alternate; }
+body:not(.board-page)::after { right: -12vmax; animation: show-sweep 11s ease-in-out -4s infinite alternate-reverse; background: linear-gradient(180deg, rgba(120, 200, 255, 0.2), rgba(120, 200, 255, 0) 85%); }
+@keyframes show-sweep { from { transform: rotate(-24deg); } to { transform: rotate(18deg); } }
+
+/* ---- Toppen: lyspære-skilt ---- */
+.hero {
+  color: #fff;
+  background:
+    radial-gradient(90% 120% at 85% -10%, rgba(255, 255, 255, 0.18), transparent 60%),
+    linear-gradient(135deg, var(--violet) 0%, #5a1fb8 45%, var(--pink) 130%);
+  border-radius: 0 0 36px 36px;
+  box-shadow: 0 10px 40px rgba(123, 60, 255, 0.45);
+  isolation: isolate;
+}
+.hero.orange { color: var(--ink); background: linear-gradient(135deg, #ffe07a 0%, var(--gold) 50%, #ff9d2e 120%); box-shadow: 0 10px 40px rgba(255, 179, 32, 0.45); }
+.hero.sage { color: #fff; background: linear-gradient(135deg, #12b3a8 0%, #0f7f8c 55%, #2b4fb8 130%); box-shadow: 0 10px 40px rgba(18, 179, 168, 0.4); }
+.hero.night { color: #fff; background: linear-gradient(135deg, #24206b 0%, #141047 60%, #3b1f78 120%); box-shadow: 0 10px 40px rgba(20, 16, 71, 0.6); }
+
+/* Fjellene byttes ut med en stor glødende stjerne */
+.hero::before {
+  right: -40px;
+  top: -40px;
+  width: 220px;
+  height: 220px;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.35) 0%, rgba(255, 255, 255, 0) 65%);
+  clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+  animation: show-spin 24s linear infinite;
+}
+.hero.orange::before, .hero.sage::before, .hero.night::before { background: radial-gradient(circle, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0) 65%); }
+@keyframes show-spin { to { transform: rotate(360deg); } }
+
+/* Lyspærer langs underkanten som løper bortover */
+.hero::after {
+  content: '';
+  position: absolute;
+  left: 22px;
+  right: 22px;
+  bottom: 12px;
+  height: 10px;
+  z-index: -1;
+  background: radial-gradient(circle, var(--bulb) 0 3px, rgba(255, 233, 168, 0.25) 4px, transparent 6px) 0 50% / 22px 10px repeat-x;
+  filter: drop-shadow(0 0 5px rgba(255, 220, 120, 0.9));
+  animation: show-bulbs 1.4s steps(2) infinite;
+}
+@keyframes show-bulbs { to { background-position: 22px 50%; } }
+
+.hero-brand {
+  display: inline-block;
+  padding: 4px 12px 3px;
+  font-family: var(--display);
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+  background: linear-gradient(180deg, #fff3b8, var(--gold));
+  border-radius: 8px;
+  box-shadow: 0 3px 0 var(--gold-dark), 0 0 18px rgba(255, 204, 51, 0.6);
+  transform: rotate(-2deg);
+}
+.hero h1 {
+  font-family: var(--display);
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.22), 0 0 24px rgba(255, 255, 255, 0.25);
+}
+.hero.orange h1 { text-shadow: 0 3px 0 rgba(255, 255, 255, 0.4); }
+.hero-eyebrow { font-weight: 700; letter-spacing: 0.14em; }
+
+/* ---- Innholdskortet ---- */
+.sheet {
+  border: 3px solid rgba(255, 204, 51, 0.85);
+  box-shadow: 0 0 0 6px rgba(123, 60, 255, 0.25), 0 24px 60px rgba(5, 2, 20, 0.55);
+}
+.sheet h2, .modal-card h2, .section-title { letter-spacing: 0.01em; }
+.sheet h2, .modal-card h2 { font-family: var(--display); font-weight: 400; }
+.status h2 { font-family: var(--display); font-weight: 400; }
+
+/* ---- Blanke 3D-knapper ---- */
+.btn {
+  position: relative;
+  color: #fff;
+  background: linear-gradient(180deg, #9b6bff 0%, var(--violet) 48%, #5d22e0 52%, #6a30ee 100%);
+  border-radius: 999px;
+  box-shadow: 0 6px 0 var(--violet-dark), 0 10px 22px rgba(74, 31, 176, 0.45), inset 0 2px 0 rgba(255, 255, 255, 0.35);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.25);
+  transition: transform 0.08s ease, box-shadow 0.08s ease, opacity 0.15s ease, filter 0.15s ease;
+}
+.btn:hover:not(:disabled) { filter: brightness(1.07); }
+.btn:active:not(:disabled) { transform: translateY(4px); box-shadow: 0 2px 0 var(--violet-dark), 0 4px 10px rgba(74, 31, 176, 0.4), inset 0 2px 0 rgba(255, 255, 255, 0.35); }
+.btn.orange {
+  color: var(--ink);
+  background: linear-gradient(180deg, #fff09a 0%, var(--gold) 48%, #ffb300 52%, #ffc21f 100%);
+  box-shadow: 0 6px 0 var(--gold-dark), 0 10px 22px rgba(199, 138, 0, 0.45), inset 0 2px 0 rgba(255, 255, 255, 0.6);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+.btn.orange:active:not(:disabled) { box-shadow: 0 2px 0 var(--gold-dark), 0 4px 10px rgba(199, 138, 0, 0.4), inset 0 2px 0 rgba(255, 255, 255, 0.6); }
+.btn.secondary {
+  color: var(--brown);
+  background: linear-gradient(180deg, #ffffff, #ebe4fa);
+  box-shadow: 0 5px 0 #cfc3ea, 0 8px 18px rgba(59, 31, 120, 0.15), inset 0 2px 0 #fff;
+  text-shadow: none;
+}
+.btn.secondary:active:not(:disabled) { box-shadow: 0 1px 0 #cfc3ea, inset 0 2px 0 #fff; }
+.btn.danger {
+  background: linear-gradient(180deg, #ff7aa8 0%, var(--pink) 48%, #e8226f 52%, #f2367c 100%);
+  box-shadow: 0 6px 0 var(--pink-dark), 0 10px 22px rgba(184, 22, 92, 0.4), inset 0 2px 0 rgba(255, 255, 255, 0.35);
+}
+.btn:disabled { opacity: 0.45; filter: grayscale(0.5); box-shadow: 0 4px 0 rgba(0, 0, 0, 0.15); }
+
+/* Neste steg for læreren: knappen pulserer forsiktig */
+.btn.next-step:not(:disabled) { animation: show-glow 1.8s ease-in-out infinite; }
+.btn.next-step:not(:disabled)::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border: 3px solid rgba(255, 204, 51, 0.9);
+  border-radius: inherit;
+  pointer-events: none;
+  animation: show-ring 1.8s ease-out infinite;
+}
+@keyframes show-glow { 50% { filter: brightness(1.12); } }
+@keyframes show-ring { from { opacity: 0.9; transform: scale(0.98); } to { opacity: 0; transform: scale(1.08); } }
+
+/* ---- Små detaljer ---- */
+input:focus { border-color: var(--violet); }
+input.code { font-family: var(--display); font-weight: 400; color: var(--violet-dark); }
+.row { transition: transform 0.15s ease, box-shadow 0.2s ease; }
+.row.me { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(255, 204, 51, 0.35); }
+.row .num { font-family: var(--display); font-weight: 400; color: var(--violet); }
+.pill { background: var(--violet); }
+.choice.selected { border-color: var(--violet); background: #f1eaff; }
+.choice.selected .radio { border-color: var(--violet); background: var(--violet); }
+.progress > div, .pot-fill { background: linear-gradient(90deg, var(--pink), var(--gold)); }
+.bar { background: linear-gradient(90deg, rgba(255, 204, 51, 0.55), rgba(255, 61, 139, 0.35)); }
+.qr-card { background: linear-gradient(180deg, #f5f1fd, #ece4fb); border: 3px dashed rgba(123, 60, 255, 0.35); }
+.qr-card .code { font-family: var(--display); font-weight: 400; color: var(--violet-dark); }
+.pot { background: linear-gradient(180deg, #fbf8ff, #f1ebfd); border-color: #e3d8fb; }
+.pot-mark.on { filter: drop-shadow(0 0 6px rgba(255, 204, 51, 0.9)); }
+.modal { background: rgba(12, 6, 34, 0.75); backdrop-filter: blur(4px); }
+.modal-card { border: 3px solid rgba(255, 204, 51, 0.85); }
+.icon-btn { background: rgba(255, 255, 255, 0.18); border: 2px solid rgba(255, 255, 255, 0.35); }
+.out-note { border-color: rgba(123, 60, 255, 0.25); }
+.toast { background: var(--ink); box-shadow: 0 0 0 3px var(--gold), var(--shadow); }
+
+/* Nye spillere spretter inn (bare første gang raden vises) */
+.row.fresh:not(.out) { animation: show-pop 0.5s cubic-bezier(0.3, 1.5, 0.5, 1) backwards; animation-delay: calc(min(var(--i, 0), 14) * 45ms); }
+@keyframes show-pop { from { opacity: 0; transform: scale(0.6) translateY(10px); } }
+
+/* ================================================================== */
+/* Effekter: lyskastere bak overleggene, spenning og vinnershow       */
+/* ================================================================== */
+.fx-overlay { background: radial-gradient(circle at 50% 45%, rgba(74, 31, 176, 0.72), rgba(7, 5, 26, 0.95)); overflow: hidden; }
+.fx-overlay::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 260vmax;
+  height: 260vmax;
+  margin: -130vmax 0 0 -130vmax;
+  background: repeating-conic-gradient(from 0deg, rgba(255, 220, 120, 0.09) 0deg 10deg, transparent 10deg 30deg);
+  animation: show-spin 18s linear infinite;
+  pointer-events: none;
+}
+.fx-kill::before { background: repeating-conic-gradient(from 0deg, rgba(255, 60, 60, 0.1) 0deg 10deg, transparent 10deg 30deg); }
+.fx-card { position: relative; }
+.fx-title { font-family: var(--display); font-weight: 400; letter-spacing: 0.02em; text-shadow: 0 5px 0 rgba(0, 0, 0, 0.35), 0 0 40px rgba(255, 204, 51, 0.6); }
+.fx-vs { font-family: var(--display); font-weight: 400; color: var(--gold); }
+.fx-avatar { box-shadow: 0 0 0 8px var(--gold), 0 0 0 16px rgba(255, 204, 51, 0.25), 0 0 90px rgba(255, 204, 51, 0.6); }
+.fx-banner {
+  font-family: var(--display);
+  font-weight: 400;
+  color: var(--ink);
+  background: linear-gradient(180deg, #fff09a, var(--gold));
+  box-shadow: 0 5px 0 var(--gold-dark), 0 0 0 4px #fff, 0 12px 40px rgba(0, 0, 0, 0.4);
+}
+
+/* «The votes are in …» med trommevirvel */
+.fx-suspense .fx-card { display: grid; justify-items: center; gap: 18px; }
+.fx-drum { font-size: min(26vmin, 170px); line-height: 1; animation: show-drum 0.16s ease-in-out infinite alternate; }
+@keyframes show-drum { from { transform: rotate(-6deg) scale(1); } to { transform: rotate(6deg) scale(1.06); } }
+.fx-suspense .fx-title { margin: 0; animation: fx-slam 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.3) 0.1s both; }
+.fx-dots { display: flex; gap: 14px; }
+.fx-dots i { width: 18px; height: 18px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 14px var(--gold); animation: show-dot 0.9s ease-in-out infinite; }
+.fx-dots i:nth-child(2) { animation-delay: 0.15s; }
+.fx-dots i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes show-dot { 0%, 100% { transform: translateY(0); opacity: 0.4; } 40% { transform: translateY(-14px); opacity: 1; } }
+
+/* Vinnershow når spillet er slutt */
+.fx-winner .fx-card { display: grid; justify-items: center; gap: 10px; }
+.fx-trophy { font-size: min(30vmin, 200px); line-height: 1; filter: drop-shadow(0 0 40px rgba(255, 204, 51, 0.8)); animation: bounce-in 0.8s cubic-bezier(0.3, 1.5, 0.5, 1) both, float 3s ease-in-out 0.8s infinite; }
+.fx-winner .fx-title { margin-top: 6px; font-size: clamp(40px, 9vmin, 96px); }
+.fx-winner.crew { background: radial-gradient(circle at 50% 45%, rgba(18, 179, 168, 0.7), rgba(7, 5, 26, 0.95)); }
+.fx-winner.imp { background: radial-gradient(circle at 50% 45%, rgba(184, 22, 92, 0.75), rgba(7, 5, 26, 0.96)); }
+
+@media (prefers-reduced-motion: reduce) {
+  body:not(.board-page)::before, body:not(.board-page)::after, .hero::before, .hero::after,
+  .fx-overlay::before, .btn.next-step, .btn.next-step::after, .row.fresh { animation: none !important; }
+}
+
+/* ================================================================== */
+/* Tavla: mørk scene i alle faser, med egen farge per fase             */
+/* ================================================================== */
+.board-page {
+  --b-bg1: #3a1c86; --b-bg2: #0d0828;
+  --b-fg: #fff; --b-soft: rgba(240, 232, 255, 0.72);
+  --b-card: rgba(255, 255, 255, 0.08); --b-line: rgba(255, 255, 255, 0.16);
+  --b-accent: var(--gold);
+  background:
+    radial-gradient(60% 40% at 50% 110%, rgba(255, 61, 139, 0.3), transparent 70%),
+    radial-gradient(120% 90% at 50% 0%, var(--b-bg1) 0%, var(--b-bg2) 70%);
+}
+.board-page.vote { --b-bg1: #8a1557; --b-bg2: #1c0620; --b-accent: var(--gold); }
+.board-page.night { --b-bg1: #23206b; --b-bg2: #07061a; --b-fg: #f4f0ff; --b-accent: var(--gold); }
+.board-page.win { --b-bg1: #0e7f7a; --b-bg2: #061a22; --b-fg: #fff; --b-soft: rgba(230, 255, 250, 0.75); --b-accent: var(--gold); }
+.board-page.lose { --b-bg1: #7d1238; --b-bg2: #14040c; --b-accent: var(--gold); }
+
+/* Lyskastere på tavla også */
+.board-page::before, .board-page::after {
+  content: '';
+  position: fixed;
+  top: -20vh;
+  width: 40vw;
+  height: 140vh;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 236, 170, 0.16), rgba(255, 236, 170, 0) 85%);
+  clip-path: polygon(46% 0, 54% 0, 100% 100%, 0 100%);
+  transform-origin: 50% 0;
+  filter: blur(8px);
+}
+.board-page::before { left: -6vw; animation: show-sweep 10s ease-in-out infinite alternate; }
+.board-page::after { right: -6vw; animation: show-sweep 12s ease-in-out -5s infinite alternate-reverse; }
+
+.b-brand {
+  font-family: var(--display);
+  font-weight: 400;
+  padding: 0.2rem 0.9rem 0.1rem;
+  color: var(--ink);
+  background: linear-gradient(180deg, #fff3b8, var(--gold));
+  border-radius: 0.6rem;
+  box-shadow: 0 0.25rem 0 var(--gold-dark), 0 0 1.4rem rgba(255, 204, 51, 0.55);
+  transform: rotate(-2deg);
+}
+.b-title, .b-code, .b-clock, .b-ring-text b, .b-winner, .b-enter h1, .b-side-head > span:first-child { font-family: var(--display); font-weight: 400; }
+.b-title { text-shadow: 0 0.3rem 0 rgba(0, 0, 0, 0.3), 0 0 2rem rgba(255, 204, 51, 0.35); }
+.b-code { color: var(--gold); text-shadow: 0 0 1.6rem rgba(255, 204, 51, 0.6); }
+.b-chip.game { font-family: var(--display); font-weight: 400; }
+.b-chip.live { background: var(--pink); box-shadow: 0 0 1rem rgba(255, 61, 139, 0.7); }
+
+/* Scenen får lyspærer langs kanten */
+.b-stage { border: 0.2rem solid rgba(255, 204, 51, 0.55); box-shadow: 0 0 0 0.35rem rgba(123, 60, 255, 0.25), 0 1.2rem 3rem rgba(0, 0, 0, 0.35); }
+.b-stage::before, .b-stage::after {
+  content: '';
+  position: absolute;
+  left: 1.2rem;
+  right: 1.2rem;
+  height: 0.8rem;
+  pointer-events: none;
+  background: radial-gradient(circle, var(--bulb) 0 0.2rem, rgba(255, 233, 168, 0.25) 0.28rem, transparent 0.4rem) 0 50% / 1.6rem 0.8rem repeat-x;
+  filter: drop-shadow(0 0 0.3rem rgba(255, 220, 120, 0.9));
+  animation: show-bulbs-b 1.4s steps(2) infinite;
+}
+.b-stage::before { top: 0.5rem; }
+.b-stage::after { bottom: 0.5rem; animation-direction: reverse; }
+@keyframes show-bulbs-b { to { background-position: 1.6rem 50%; } }
+
+.b-side { box-shadow: 0 1.2rem 3rem rgba(0, 0, 0, 0.3); }
+.b-tile, .board-page.night .b-tile, .board-page.lose .b-tile { background: rgba(255, 255, 255, 0.08); }
+.b-tile.fresh { animation: show-pop 0.55s cubic-bezier(0.3, 1.5, 0.5, 1) both; animation-delay: calc(var(--i, 0) * 50ms); }
+.b-tile .tag { background: var(--violet); }
+.b-qr { box-shadow: 0 0 0 0.5rem var(--gold), 0 0 0 1rem rgba(255, 204, 51, 0.25), 0 0 4rem rgba(255, 204, 51, 0.45); }
+.b-ring .track { stroke: rgba(255, 255, 255, 0.14); }
+.b-ring { filter: drop-shadow(0 0 0.6rem rgba(255, 204, 51, 0.45)); }
+.b-bar-track { background: rgba(255, 255, 255, 0.1); }
+.b-bar-fill { background: linear-gradient(90deg, var(--violet), #a57bff); }
+.b-bar.top .b-bar-fill { background: linear-gradient(90deg, var(--pink), var(--gold)); }
+.b-pot .pot-track { background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.2); }
+.b-pot .pot-mark { filter: grayscale(1) brightness(1.6); opacity: 0.55; }
+.b-pot .pot-mark.on { filter: drop-shadow(0 0 0.4rem rgba(255, 204, 51, 0.9)); opacity: 1; }
+.b-enter-card { border: 0.2rem solid rgba(255, 204, 51, 0.7); box-shadow: 0 0 0 0.4rem rgba(123, 60, 255, 0.3), 0 1.6rem 4rem rgba(0, 0, 0, 0.45); }
+
+/* Siste ti sekunder av natten: stor, rød nedtelling som slår */
+.b-clock { text-shadow: 0 0 2rem rgba(255, 204, 51, 0.5); }
+.b-clock.low { color: #ff5c7a; font-size: 11rem; text-shadow: 0 0 3rem rgba(255, 61, 139, 0.8); animation: show-beat 1s ease-in-out infinite; }
+@keyframes show-beat { 0%, 100% { transform: scale(1); } 12% { transform: scale(1.18); } 30% { transform: scale(0.98); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .board-page::before, .board-page::after, .b-stage::before, .b-stage::after, .b-clock.low { animation: none; }
+}
+
+/* ================================================================== */
+/* Arkaden for de som er ute                                          */
+/* ================================================================== */
+.ghost-box { background: linear-gradient(180deg, #f3edff, #ebe2fd); border: 2px solid #ddd0fa; }
+.arcade-menu { margin: 0 0 18px; padding: 14px; border-radius: 18px; color: #fff; background: linear-gradient(135deg, var(--violet), #5a1fb8 60%, var(--pink) 140%); box-shadow: 0 6px 0 var(--violet-dark); }
+.arcade-menu p { margin: 2px 0 12px; opacity: 0.9; }
+.arcade-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.arcade-head h3, .arcade-head h2 { margin: 0; font-family: var(--display); font-weight: 400; }
+.arcade-stars { flex: none; padding: 4px 12px; font-weight: 700; color: var(--ink); background: var(--gold); border-radius: 999px; box-shadow: 0 3px 0 var(--gold-dark); }
+.arcade-stars.bump { animation: check 0.5s ease; }
+.arcade-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.arcade-tile {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 12px 6px 10px;
+  font: inherit;
+  color: var(--ink);
+  background: linear-gradient(180deg, #fff, #f1ebff);
+  border: 0;
+  border-radius: 16px;
+  box-shadow: 0 5px 0 rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+}
+.arcade-tile:active { transform: translateY(4px); box-shadow: 0 1px 0 rgba(0, 0, 0, 0.2); }
+.arcade-icon { font-size: 34px; line-height: 1.1; }
+.arcade-tile b { font-size: 15px; }
+.arcade-tile small { font-size: 12px; color: var(--muted); }
+@media (min-width: 700px) { .arcade-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+.arcade-game { margin-top: 6px; }
+.arc-big { font-size: 84px; margin: 8px 0 14px; }
+.arc-answer { display: flex; justify-content: center; gap: 6px; margin: 12px 0 16px; }
+.arc-answer span { display: grid; place-items: center; width: 40px; height: 48px; font-family: var(--display); font-size: 24px; color: var(--violet-dark); background: var(--card); border-bottom: 4px solid var(--violet); border-radius: 10px; }
+.arc-answer.good span { color: #fff; background: #15a39a; border-color: #0d6f69; animation: check 0.4s ease backwards; }
+.arc-answer.shake { animation: shake 0.6s ease; }
+.arc-letters { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.arc-letters button {
+  width: 48px; height: 52px; font-family: var(--display); font-size: 22px; color: var(--ink);
+  background: linear-gradient(180deg, #fff09a, var(--gold)); border: 0; border-radius: 12px;
+  box-shadow: 0 4px 0 var(--gold-dark); cursor: pointer;
+}
+.arc-letters button:disabled { opacity: 0.25; box-shadow: none; transform: translateY(4px); }
+#arc-undo { display: block; margin: 12px auto 0; }
+.arc-memory { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+@media (min-width: 500px) { .arc-memory { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.arc-card {
+  position: relative; aspect-ratio: 1 / 0.8; padding: 4px; font: inherit; font-weight: 700; font-size: 15px; color: transparent;
+  background: linear-gradient(135deg, var(--violet), var(--pink)); border: 0; border-radius: 14px;
+  box-shadow: 0 4px 0 var(--violet-dark); cursor: pointer; transition: transform 0.25s ease, background 0.2s ease;
+}
+.arc-card::before { content: '?'; position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--display); font-size: 28px; color: rgba(255, 255, 255, 0.85); }
+.arc-card.emoji span { font-size: 34px; }
+.arc-card.open, .arc-card.done { color: var(--ink); background: #fff; transform: rotateY(180deg) scaleX(-1); box-shadow: 0 4px 0 #cfc3ea; }
+.arc-card.open::before, .arc-card.done::before { content: none; }
+.arc-card.done { background: #d8f6f2; box-shadow: 0 4px 0 #15a39a; animation: check 0.4s ease; }
+.arc-options { display: grid; gap: 8px; }
+.arc-options .btn { margin-top: 4px; text-transform: capitalize; }
+.arc-options .btn.right { color: #fff; background: linear-gradient(180deg, #3fd6cb, #15a39a); box-shadow: 0 5px 0 #0d6f69; }
+.arc-options .btn.wrong { color: #fff; background: linear-gradient(180deg, #ff7aa8, var(--pink)); box-shadow: 0 5px 0 var(--pink-dark); }
+.hm-keys button { box-shadow: 0 3px 0 #d9cdf0; }
+.hm-word { font-family: var(--display); font-weight: 400; color: var(--violet-dark); }
+
+/* Lærerens stegviser */
+.steps { display: flex; gap: 4px; margin: 0 0 14px; padding: 0; list-style: none; counter-reset: step; }
+.steps li {
+  flex: 1;
+  padding: 7px 2px;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  color: var(--muted);
+  background: var(--card);
+  border-radius: 10px;
+  counter-increment: step;
+  transition: background 0.3s ease, color 0.3s ease, transform 0.3s ease;
+}
+.steps li::before { content: counter(step) '. '; }
+.steps li.on { color: var(--ink); background: linear-gradient(180deg, #fff09a, var(--gold)); box-shadow: 0 3px 0 var(--gold-dark); transform: translateY(-2px); }

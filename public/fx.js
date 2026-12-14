@@ -43,6 +43,34 @@ window.ImposterFx = (() => {
     enqueue(() => overlay('fx-reveal', `<div class="fx-card"><div class="fx-faces">${faces}</div><div class="fx-title">${esc(title)}</div><div class="fx-text">${esc(text)}</div></div>`, 3200), 3200);
   }
 
+  // Spenning før avsløringen: «The votes are in …» med trommer. `sound` spilles samtidig.
+  // Med «reduser bevegelse» hoppes overlegget over, men lyden spilles fortsatt.
+  function suspense({ title = 'The votes are in…', sound } = {}) {
+    if (reduceMotion()) {
+      if (sound) sound();
+      return;
+    }
+    enqueue(() => {
+      if (sound) sound();
+      overlay('fx-suspense', `<div class="fx-card"><div class="fx-drum">🥁</div><div class="fx-title">${esc(title)}</div><div class="fx-dots"><i></i><i></i><i></i></div></div>`, 2300);
+    }, 2300);
+  }
+
+  // Kjør noe (for eksempel en lyd) i rett rekkefølge i køen.
+  function then(run) {
+    if (reduceMotion()) {
+      run();
+      return;
+    }
+    enqueue(run, 0);
+  }
+
+  // Vinnershow når spillet er slutt
+  function winner({ crew, title, text }) {
+    const cls = crew ? 'crew' : 'imp';
+    enqueue(() => overlay(`fx-winner ${cls}`, `<div class="fx-card"><div class="fx-trophy">${crew ? '🏆' : '🎭'}</div><div class="fx-title">${esc(title)}</div><div class="fx-text">${esc(text)}</div></div>`, 3800), 3800);
+  }
+
   function kill({ avatar, title }) {
     enqueue(() => overlay('fx-kill', `<div class="fx-card"><div class="fx-skull">💀</div><div class="fx-faces"><div class="fx-avatar">${avatar}</div></div><div class="fx-title">${esc(title)}</div></div>`, 3000), 3000);
   }
@@ -71,7 +99,7 @@ window.ImposterFx = (() => {
       const ctx = canvas.getContext('2d');
       ctx.scale(ratio, ratio);
 
-      const colors = dark ? ['#b5553a', '#3a211b', '#8c7e72', '#e8a13a'] : ['#e8a13a', '#f6c36f', '#5e6e4f', '#cfe0be', '#b5553a', '#ffffff'];
+      const colors = dark ? ['#b8165c', '#4a1fb0', '#23153f', '#c78a00'] : ['#ffcc33', '#ff3d8b', '#7b3cff', '#2de2e6', '#ffffff', '#ffe9a8'];
       const pieces = Array.from({ length: dark ? 70 : 150 }, () => ({
         x: Math.random() * width,
         y: -20 - Math.random() * height * 0.6,
@@ -158,5 +186,5 @@ window.ImposterFx = (() => {
       <div class="pot-next">${next} ${shield}</div>`;
   }
 
-  return { reveal, kill, banner, confetti, setupFullscreen, keepAwake, potHtml };
+  return { reveal, suspense, then, winner, kill, banner, confetti, setupFullscreen, keepAwake, potHtml };
 })();
