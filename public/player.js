@@ -142,6 +142,22 @@
   }
 
   // avatar er ferdig HTML: enten et bilde/emoji fra avatarHtml, eller en fast emoji.
+  // Når spillet får en ny fase (som duellen) mens en elev har siden åpen, kjenner ikke
+  // den gamle koden fasen. Da lastes siden på nytt, høyst én gang per minutt.
+  function reloadForNewVersion(phase) {
+    const key = 'imposter-reloaded';
+    try {
+      const last = Number(sessionStorage.getItem(key) || 0);
+      if (Date.now() - last < 60000) return false;
+      sessionStorage.setItem(key, String(Date.now()));
+    } catch {
+      return false;
+    }
+    console.info('Unknown phase, loading the newest version:', phase);
+    location.reload();
+    return true;
+  }
+
   function showWait({ avatar, title, text, progress, list, count, photoButton }) {
     show('wait');
     $('wait-avatar').innerHTML = avatar;
@@ -550,6 +566,9 @@
         list: 'over',
         count: 'The impostors are marked',
       });
+    } else if (phase !== 'ended' && reloadForNewVersion(phase)) {
+      // En fase denne versjonen ikke kjenner: siden er gammel, så den lastes inn på nytt.
+      return;
     } else {
       setHero('', `Game ${state.code}`, 'The game is over', 'Thanks for playing!');
       showWait({ avatar: '🎉', title: 'Thanks for playing!', text: 'Your teacher has ended the game.' });
