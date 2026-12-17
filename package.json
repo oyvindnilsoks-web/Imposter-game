@@ -12,6 +12,7 @@
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.11",
     "@supabase/supabase-js": "^2.118.0",
+    "phaser": "^3.90.0",
     "qrcode-generator": "^2.0.4"
   },
   "engines": {

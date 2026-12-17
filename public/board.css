@@ -304,3 +304,14 @@ html.board { font-size: clamp(12px, min(1.2vw, 2.05vh), 44px); }
 @media (prefers-reduced-motion: reduce) {
   .b-sky, .b-chip.live i, .b-moon, .b-big-emoji, .b-clock.low { animation: none; }
 }
+
+/* Scenen (Phaser) ligger bak teksten på tavla */
+.b-stagewrap { position: relative; min-height: 0; display: grid; }
+.b-stagewrap > .b-stage { position: relative; z-index: 1; }
+.b-phaser { position: absolute; inset: 0; z-index: 0; overflow: hidden; border-radius: 2rem; pointer-events: none; }
+.b-phaser canvas { display: block; width: 100% !important; height: 100% !important; }
+.b-stagewrap.scene-on > .b-stage { background: transparent; border-color: transparent; box-shadow: none; backdrop-filter: none; }
+.b-stagewrap.scene-on { background: var(--b-card); border: 1px solid var(--b-line); border-radius: 2rem; box-shadow: 0 1rem 3rem rgba(0, 0, 0, 0.08); overflow: hidden; }
+.b-stagewrap.scene-on > .b-stage { padding-bottom: calc(var(--band, 0px) + 0.5vh); }
+/* Teksten i tavla blir litt mindre når scenen er på, så avatarene får plass under */
+.b-stagewrap.scene-on:not([data-phase="lobby"]) > .b-stage .b-scene { zoom: 0.78; }

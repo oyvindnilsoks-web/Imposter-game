@@ -17,6 +17,7 @@
   const api = window.ImposterApi;
   const fx = window.ImposterFx;
   const snd = window.ImposterSound;
+  const stage = window.ImposterStage;
   const $ = (id) => document.getElementById(id);
 
   let code = null;
@@ -181,7 +182,11 @@
   function playEffects(killed, byId) {
     const { phase, result } = state;
     for (const player of killed) {
-      once(`kill-${player.id}`, () => snd.sfx('kill') || fx.kill({ avatar: avatarHtml(player), title: `${player.name} was killed` }));
+      once(`kill-${player.id}`, () => {
+        if (stage) stage.play('kill', { id: player.id });
+        snd.sfx('kill');
+        fx.kill({ avatar: avatarHtml(player), title: `${player.name} was killed` });
+      });
     }
     if ((phase === 'result' || phase === 'duel' || phase === 'over') && result) {
       once(`result-${result.round}`, () => {
@@ -457,6 +462,7 @@
     lastPhase = phase;
     lastCount = count;
     effectsReady = true;
+    if (stage) stage.update(state, photos);
   }
 
   // Spillerne skal alltid få plass uten scrolling: prøv større fliser først og gå ned til kompakte rader.
@@ -517,6 +523,10 @@
 
   fx.setupFullscreen($('fs-btn'));
   snd.setupButton($('snd-btn'));
+  if (stage) {
+    stage.setupButton($('scene-btn'));
+    stage.mount($('phaser'), $('stagewrap'));
+  }
   fx.keepAwake();
 
   const fromUrl = cleanCode(new URLSearchParams(location.search).get('code'));
