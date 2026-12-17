@@ -12,6 +12,7 @@ const target = path.join(root, 'public', 'vendor');
 const files = {
   'supabase.js': 'node_modules/@supabase/supabase-js/dist/umd/supabase.js',
   'qrcode.js': 'node_modules/qrcode-generator/dist/qrcode.js',
+  'phaser.min.js': 'node_modules/phaser/dist/phaser.min.js',
 };
 
 fs.mkdirSync(target, { recursive: true });

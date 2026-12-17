@@ -44,13 +44,17 @@
       <span class="b-chip" id="b-round" hidden></span>
       <div class="b-top-gap"></div>
       <span class="b-chip game" id="b-game"></span>
+      <button type="button" class="b-btn" id="scene-btn" aria-label="Scene" hidden>✨</button>
       <button type="button" class="b-btn" id="snd-btn" aria-label="Sound" hidden>🔊</button>
       <button type="button" class="b-btn" id="fs-btn" aria-label="Fullscreen" hidden>⛶</button>
       <button type="button" class="b-btn" id="leave-btn" aria-label="Show another game" title="Show another game">↩</button>
     </header>
 
     <main class="b-main">
-      <section class="b-stage" id="stage" aria-live="polite"></section>
+      <div class="b-stagewrap" id="stagewrap">
+        <div class="b-phaser" id="phaser" aria-hidden="true"></div>
+        <section class="b-stage" id="stage" aria-live="polite"></section>
+      </div>
       <aside class="b-side">
         <div class="b-side-head"><span>Players</span><span id="b-count"></span></div>
         <ul class="b-grid" id="b-players"></ul>
@@ -68,6 +72,7 @@
   <script src="/api.js"></script>
   <script src="/fx.js"></script>
   <script src="/sound.js"></script>
+  <script src="/stage.js"></script>
   <script src="/board.js"></script>
 </body>
 </html>
