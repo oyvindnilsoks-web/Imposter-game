@@ -279,19 +279,48 @@ window.ImposterStage = (() => {
     }
   }
 
+  let forceCanvas = false;
+
+  // Phaser må ikke starte før området har en størrelse. Tavla er skjult til en kode er skrevet inn, og da
+  // blir størrelsen 0 og tegningen feiler. Vi venter derfor til området vises.
+  function tryStart() {
+    if (!on || game || !window.Phaser || !container) return;
+    if (container.clientWidth < 100 || container.clientHeight < 100) return;
+    start();
+  }
+
   function start() {
-    if (game || !container) return;
-    game = new window.Phaser.Game({
-      type: window.Phaser.AUTO,
-      parent: container,
-      transparent: true,
-      width: container.clientWidth || 800,
-      height: container.clientHeight || 500,
-      scale: { mode: window.Phaser.Scale.RESIZE },
-      fps: { target: 30, limit: 30 },
-      render: { antialias: true, pixelArt: false },
-      scene: { create() { build(this); } },
-    });
+    const Phaser = window.Phaser;
+    try {
+      game = new Phaser.Game({
+        type: forceCanvas ? Phaser.CANVAS : Phaser.AUTO,
+        parent: container,
+        transparent: true,
+        width: container.clientWidth,
+        height: container.clientHeight,
+        scale: { mode: Phaser.Scale.RESIZE },
+        fps: { target: 30, limit: 30 },
+        render: { antialias: true, pixelArt: false },
+        scene: { create() { build(this); } },
+      });
+    } catch {
+      game = null;
+      if (!forceCanvas) {
+        forceCanvas = true;
+        setTimeout(tryStart, 0);
+      }
+      return;
+    }
+    // Hvis tegningen ikke kommer i gang (for eksempel feil i WebGL), prøver vi igjen med enklere tegning.
+    setTimeout(() => {
+      if (scene || !game) return;
+      game.destroy(true);
+      game = null;
+      if (!forceCanvas) {
+        forceCanvas = true;
+        tryStart();
+      }
+    }, 4000);
   }
 
   function showWrap() {
@@ -303,12 +332,16 @@ window.ImposterStage = (() => {
     container = el;
     wrap = wrapper;
     showWrap();
-    if (on) load().then(start).catch(() => { on = false; showWrap(); });
+    if (on) load().then(tryStart).catch(() => { on = false; showWrap(); });
+    // Når tavla blir synlig (kode skrevet inn), får området en størrelse, og scenen kan starte.
+    if (window.ResizeObserver) new ResizeObserver(() => tryStart()).observe(container);
   }
 
   function update(state, photos) {
     latest = { state, photos };
-    if (on && scene) sync();
+    if (!on) return;
+    if (scene) sync();
+    else tryStart();
   }
 
   // Hendelser fra spillet. De gir en kort ekstra effekt i scenen.
@@ -331,7 +364,7 @@ window.ImposterStage = (() => {
     showWrap();
     if (on) {
       load().then(() => {
-        if (!game) start();
+        if (!game) tryStart();
         else if (scene) sync();
       }).catch(() => { on = false; showWrap(); });
     } else if (game) {
