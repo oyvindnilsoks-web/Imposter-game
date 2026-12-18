@@ -73,7 +73,7 @@ alter table imposter_games add column if not exists series integer not null defa
 
 alter table imposter_games drop constraint if exists imposter_games_phase_check;
 alter table imposter_games add constraint imposter_games_phase_check
-  check (phase in ('lobby', 'ready', 'night', 'voting', 'result', 'over', 'ended'));
+  check (phase in ('lobby', 'ready', 'night', 'task', 'voting', 'result', 'over', 'ended'));
 
 -- What each impostor wants to kill tonight. Only the impostors can see this (through get_state).
 create table if not exists imposter_night_picks (
@@ -121,7 +121,17 @@ create table if not exists imposter_ghost_picks (
 alter table imposter_games add column if not exists duel jsonb;
 alter table imposter_games drop constraint if exists imposter_games_phase_check;
 alter table imposter_games add constraint imposter_games_phase_check
-  check (phase in ('lobby', 'ready', 'night', 'voting', 'result', 'duel', 'over', 'ended'));
+  check (phase in ('lobby', 'ready', 'night', 'task', 'voting', 'result', 'duel', 'over', 'ended'));
+
+-- The fixed rhythm of a round: night, then the task round, then the vote. Both rounds have a timer.
+-- task_kind is the kind of task everybody gets in the task round, grade is the class level
+-- (0 = all, 5 = 5th grade, 7 = 7th grade).
+alter table imposter_games add column if not exists task_ends_at timestamptz;
+alter table imposter_games add column if not exists task_kind text;
+alter table imposter_games add column if not exists vote_ends_at timestamptz;
+alter table imposter_games add column if not exists grade integer not null default 0;
+alter table imposter_games drop constraint if exists imposter_games_grade_check;
+alter table imposter_games add constraint imposter_games_grade_check check (grade in (0, 5, 7));
 create table if not exists imposter_duel_moves (
   game_code text not null references imposter_games (code) on delete cascade,
   player_id uuid not null references imposter_players (id) on delete cascade,
@@ -138,6 +148,11 @@ create table if not exists imposter_tasks (
   answer text not null,
   unique (prompt, answer)
 );
+
+alter table imposter_tasks drop constraint if exists imposter_tasks_kind_check;
+alter table imposter_tasks add constraint imposter_tasks_kind_check check (kind in ('choice', 'order', 'type'));
+alter table imposter_tasks add column if not exists grade integer not null default 0;
+alter table imposter_tasks add column if not exists theme text not null default 'words';
 
 create table if not exists imposter_task_log (
   id bigserial primary key,
@@ -566,6 +581,42 @@ end;
 $$;
 
 -- Host: open the vote for the next round. After a tie it is a runoff between the tied players.
+-- Opens the vote. Used by the host, and by the task round when its time is up.
+create or replace function imposter_start_vote_internal(p_code text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games;
+begin
+  select * into v_game from imposter_games where code = p_code;
+
+  -- Too few players left: there is nothing to vote on.
+  if (select count(*) from imposter_players where game_code = v_game.code and not eliminated) < 2 then
+    raise exception 'At least two players must be left to vote.';
+  end if;
+
+  update imposter_games
+     set phase = 'voting',
+         round = round + 1,
+         result = null,
+         candidate_ids = v_game.runoff_ids,
+         in_runoff = v_game.runoff_ids is not null,
+         vote_count = 0,
+         runoff_ids = null,
+         night_result = null,
+         task_ends_at = null,
+         task_kind = null,
+         vote_ends_at = now() + interval '90 seconds',
+         double_round = double_vote_ready,
+         double_vote_ready = false,
+         updated_at = now()
+   where code = v_game.code;
+end;
+$$;
+
 create or replace function imposter_start_vote(p_code text, p_host_secret text)
 returns void
 language plpgsql
@@ -577,7 +628,7 @@ declare
   v_impostors integer;
   v_crew integer;
 begin
-  if v_game.phase not in ('ready', 'result') then
+  if v_game.phase not in ('ready', 'result', 'task') then
     raise exception 'You can''t start a vote now.';
   end if;
 
@@ -593,23 +644,24 @@ begin
     end if;
   end if;
 
-  if (select count(*) from imposter_players where game_code = v_game.code and not eliminated) < 2 then
-    raise exception 'At least two players must be left to vote.';
-  end if;
+  perform imposter_start_vote_internal(v_game.code);
+end;
+$$;
 
-  update imposter_games
-     set phase = 'voting',
-         round = round + 1,
-         result = null,
-         candidate_ids = v_game.runoff_ids,
-         in_runoff = v_game.runoff_ids is not null,
-         vote_count = 0,
-         runoff_ids = null,
-         night_result = null,
-         double_round = double_vote_ready,
-         double_vote_ready = false,
-         updated_at = now()
-   where code = v_game.code;
+-- Host: choose the level of the tasks (0 = all, 5 = 5th grade, 7 = 7th grade).
+create or replace function imposter_set_grade(p_code text, p_host_secret text, p_grade integer)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games := imposter_lock_host_game(p_code, p_host_secret);
+begin
+  if p_grade not in (0, 5, 7) then
+    raise exception 'Pick 5th grade, 7th grade or all.';
+  end if;
+  update imposter_games set grade = p_grade, updated_at = now() where code = v_game.code;
 end;
 $$;
 
@@ -752,12 +804,19 @@ begin
     end loop;
   end if;
 
-  v_back := case when v_game.round > 0 then 'result' else 'ready' end;
+  v_back := 'task';
   delete from imposter_night_picks where game_code = v_game.code;
+  update imposter_players set current_task = null where game_code = v_game.code;
 
   update imposter_games
      set phase = v_back,
          night_ends_at = null,
+         task_ends_at = now() + interval '75 seconds',
+         task_kind = (
+           select kind from imposter_tasks t
+            where t.grade in (0, v_game.grade) or v_game.grade = 0
+            group by kind order by random() limit 1
+         ),
          night_result = jsonb_build_object('night', v_game.night_no, 'killedId', v_target, 'killedId2', v_second, 'shielded', v_shielded),
          shield_ready = shield_ready and not v_shielded,
          double_kill_ready = false,
@@ -1154,8 +1213,8 @@ language sql
 immutable
 as $$
   select case
-    when p_eliminated then p_phase in ('ready', 'night', 'voting', 'result')
-    else p_phase = 'night' and not p_impostor
+    when p_eliminated then p_phase in ('ready', 'night', 'task', 'voting', 'result')
+    else p_phase = 'task' and not p_impostor
   end;
 $$;
 
@@ -1336,18 +1395,27 @@ begin
   end if;
   select * into v_me from imposter_players where game_code = v_game.code and secret = p_secret;
   if not found or not imposter_can_task(v_game.phase, v_me.eliminated, v_me.is_impostor) then
-    raise exception 'Tasks are open at night, or when you are out.';
+    raise exception 'Tasks are open in the task round, or when you are out.';
   end if;
 
   if v_me.current_task is not null then
     select * into v_task from imposter_tasks where id = v_me.current_task;
   end if;
   if v_task.id is null then
+    -- In the task round everybody gets the same kind of task, for the level of the class.
     select * into v_task from imposter_tasks t
-     where not exists (
+     where (v_game.grade = 0 or t.grade in (0, v_game.grade))
+       and (v_game.phase <> 'task' or v_game.task_kind is null or t.kind = v_game.task_kind)
+       and not exists (
        select 1 from imposter_task_log l where l.player_id = v_me.id and l.task_id = t.id
      )
      order by random() limit 1;
+    if v_task.id is null then
+      select * into v_task from imposter_tasks t
+       where (v_game.grade = 0 or t.grade in (0, v_game.grade))
+         and (v_game.phase <> 'task' or v_game.task_kind is null or t.kind = v_game.task_kind)
+       order by random() limit 1;
+    end if;
     if v_task.id is null then
       select * into v_task from imposter_tasks order by random() limit 1;
     end if;
@@ -1355,7 +1423,7 @@ begin
   end if;
 
   -- Words to put in order are shuffled, and never come in the right order.
-  v_options := (select array_agg(o order by random()) from unnest(v_task.options) o);
+  v_options := coalesce((select array_agg(o order by random()) from unnest(v_task.options) o), '{}');
   if v_task.kind = 'order' then
     while v_options = v_task.options and v_try < 10 loop
       v_options := (select array_agg(o order by random()) from unnest(v_task.options) o);
@@ -1395,7 +1463,7 @@ begin
   end if;
   select * into v_me from imposter_players where game_code = v_game.code and secret = p_secret;
   if not found or not imposter_can_task(v_game.phase, v_me.eliminated, v_me.is_impostor) then
-    raise exception 'Tasks are open at night, or when you are out.';
+    raise exception 'Tasks are open in the task round, or when you are out.';
   end if;
   if v_me.current_task is distinct from p_task then
     raise exception 'That task is not open any more.';
@@ -1569,6 +1637,22 @@ begin
     select * into v_game from imposter_games where code = v_game.code;
   end if;
 
+  -- The task round and the vote also end by themselves when their time is up.
+  if v_game.phase = 'task' and v_game.task_ends_at < now() then
+    select * into v_game from imposter_games where code = v_game.code for update;
+    if v_game.phase = 'task' and v_game.task_ends_at < now() then
+      perform imposter_start_vote_internal(v_game.code);
+    end if;
+    select * into v_game from imposter_games where code = v_game.code;
+  end if;
+  if v_game.phase = 'voting' and v_game.vote_ends_at < now() then
+    select * into v_game from imposter_games where code = v_game.code for update;
+    if v_game.phase = 'voting' and v_game.vote_ends_at < now() then
+      perform imposter_close_vote_internal(v_game.code);
+    end if;
+    select * into v_game from imposter_games where code = v_game.code;
+  end if;
+
   if p_secret is not null then
     select id into v_me from imposter_players where game_code = v_game.code and secret = p_secret;
     -- Only write now and then, so many quick refreshes do not turn into many writes.
@@ -1612,7 +1696,7 @@ begin
       v_comeback := jsonb_build_object('points', v_my_row.comeback_points, 'goal', 20);
     end if;
     -- The table of the players who are out. Nobody else sees it.
-    if v_my_row.eliminated and v_game.phase in ('ready', 'night', 'voting', 'result', 'duel') then
+    if v_my_row.eliminated and v_game.phase in ('ready', 'night', 'task', 'voting', 'result', 'duel') then
       select jsonb_build_object(
                'counts', coalesce((
                  select jsonb_object_agg(target_id::text, c) from (
@@ -1726,7 +1810,14 @@ begin
     'mates', v_mates,
     'night', v_night,
     'nightPicks', v_picks,
-    'nightResult', case when v_game.phase in ('ready', 'result') then v_game.night_result else null end,
+    'nightResult', case when v_game.phase in ('ready', 'task', 'result') then v_game.night_result else null end,
+    'task', case when v_game.phase = 'task' then jsonb_build_object(
+      'endsIn', greatest(0, ceil(extract(epoch from (v_game.task_ends_at - now())))::integer),
+      'kind', v_game.task_kind
+    ) else null end,
+    'voteEndsIn', case when v_game.phase = 'voting' and v_game.vote_ends_at is not null
+      then greatest(0, ceil(extract(epoch from (v_game.vote_ends_at - now())))::integer) else null end,
+    'grade', v_game.grade,
     'duel', v_duel
   );
 end;
@@ -1857,6 +1948,7 @@ revoke all on function imposter_lock_host_game(text, text) from public, anon, au
 revoke all on function imposter_close_vote_internal(text) from public, anon, authenticated;
 revoke all on function imposter_kill_internal(text, uuid, text) from public, anon, authenticated;
 revoke all on function imposter_close_night_internal(text) from public, anon, authenticated;
+revoke all on function imposter_start_vote_internal(text) from public, anon, authenticated;
 
 revoke all on function imposter_create_game(text) from public;
 revoke all on function imposter_join_game(text, text, text) from public;
@@ -1870,6 +1962,7 @@ revoke all on function imposter_end_game(text, text) from public;
 revoke all on function imposter_set_impostors(text, text, uuid[]) from public;
 revoke all on function imposter_kill_player(text, text, uuid) from public;
 revoke all on function imposter_start_night(text, text, integer) from public;
+revoke all on function imposter_set_grade(text, text, integer) from public;
 revoke all on function imposter_night_pick(text, text, uuid) from public;
 revoke all on function imposter_close_night(text, text) from public;
 revoke all on function imposter_next_task(text, text) from public;
@@ -1909,6 +2002,7 @@ grant execute on function imposter_duel_move(text, text, text) to anon, authenti
 grant execute on function imposter_duel_random(text, text) to anon, authenticated;
 alter table imposter_duel_moves enable row level security;
 grant execute on function imposter_start_night(text, text, integer) to anon, authenticated;
+grant execute on function imposter_set_grade(text, text, integer) to anon, authenticated;
 grant execute on function imposter_night_pick(text, text, uuid) to anon, authenticated;
 grant execute on function imposter_close_night(text, text) to anon, authenticated;
 grant execute on function imposter_new_round(text, text) to anon, authenticated;
@@ -2003,4 +2097,79 @@ insert into imposter_tasks (kind, prompt, options, answer) values
   ('order', 'Put the words in the right order.', array['He', 'does', 'not', 'like', 'fish.'], 'He does not like fish.'),
   ('order', 'Put the words in the right order.', array['Yesterday', 'we', 'went', 'to', 'the', 'beach.'], 'Yesterday we went to the beach.'),
   ('order', 'Put the words in the right order.', array['I', 'am', 'from', 'Norway.'], 'I am from Norway.')
+on conflict (prompt, answer) do nothing;
+
+-- ---------------------------------------------------------------------------
+-- Task round (kinds: 'type' = the answer is typed). grade 5 = 5th grade, 7 = 7th grade.
+-- Safe to run again: tasks that already exist are skipped.
+-- ---------------------------------------------------------------------------
+
+insert into imposter_tasks (kind, prompt, options, answer, grade, theme) values
+  -- Code crackers, 5th grade
+  ('type', 'Crack the code! Digit 1: days in a week. Digit 2: legs on a spider divided by 4. Digit 3: months in a year minus 9. Type the 3 digits.', '{}', '723', 5, 'code'),
+  ('type', 'Crack the code! Digit 1: fingers on one hand. Digit 2: letters in the word CAT. Digit 3: wheels on a bike. Type the 3 digits.', '{}', '532', 5, 'code'),
+  ('type', 'Crack the code! Digit 1: legs on a dog. Digit 2: days in a weekend. Digit 3: sides on a triangle. Type the 3 digits.', '{}', '423', 5, 'code'),
+  ('type', 'Crack the code! Digit 1: ears you have. Digit 2: seasons in a year. Digit 3: fingers on both hands divided by 5. Type the 3 digits.', '{}', '242', 5, 'code'),
+  ('type', 'Crack the code! Digit 1: letters in the word DOG. Digit 2: two plus four. Digit 3: ten minus nine. Type the 3 digits.', '{}', '361', 5, 'code'),
+  ('type', 'Number code! A=1, B=2, C=3 and so on. What word is 3 1 20?', '{}', 'cat', 5, 'code'),
+  ('type', 'Number code! A=1, B=2, C=3 and so on. What word is 4 15 7?', '{}', 'dog', 5, 'code'),
+  ('type', 'Number code! A=1, B=2, C=3 and so on. What word is 8 1 20?', '{}', 'hat', 5, 'code'),
+  ('type', 'Number code! A=1, B=2, C=3 and so on. What word is 2 1 7?', '{}', 'bag', 5, 'code'),
+  ('type', 'Number code! A=1, B=2, C=3 and so on. What word is 19 21 14?', '{}', 'sun', 5, 'code'),
+  ('type', 'I am a number between 10 and 20. I am in the 5 times table. What number am I?', '{}', '15', 5, 'code'),
+  ('type', 'I am an even number. I am more than 6 and less than 9. What number am I?', '{}', '8', 5, 'code'),
+  -- Code crackers, 7th grade
+  ('type', 'Crack the code! Digit 1: months in a year divided by 4. Digit 2: 7 plus 2. Digit 3: days in a week minus 2. Digit 4: legs on a snake. Type the 4 digits.', '{}', '3950', 7, 'code'),
+  ('type', 'Crack the code! Digit 1: half of eight. Digit 2: the number of the letter A (A=1). Digit 3: three times three. Digit 4: sides on a hexagon minus 2. Type the 4 digits.', '{}', '4194', 7, 'code'),
+  ('type', 'Caesar code! Every letter moved 3 steps forward (A became D). Decode this word: KHOOR', '{}', 'hello', 7, 'code'),
+  ('type', 'Caesar code! Every letter moved 3 steps forward (A became D). Decode this word: FDW', '{}', 'cat', 7, 'code'),
+  ('type', 'Caesar code! Every letter moved 3 steps forward (A became D). Decode this word: VFKRRO', '{}', 'school', 7, 'code'),
+  ('type', 'Caesar code! Every letter moved 3 steps forward (A became D). Decode this word: ZULWH', '{}', 'write', 7, 'code'),
+  ('type', 'Caesar code! Every letter moved 3 steps forward (A became D). Decode this word: ERRN', '{}', 'book', 7, 'code'),
+  ('type', 'I am a number between 20 and 30. I am in the 4 times table, and my digits add up to 10. What number am I?', '{}', '28', 7, 'code'),
+  ('type', 'I am a number between 30 and 50. I am in the 7 times table, and my digits add up to 8. What number am I?', '{}', '35', 7, 'code'),
+  ('type', 'I am a number between 50 and 100. I am in the 9 times table, my digits add up to 9, and I am more than 85. What number am I?', '{}', '90', 7, 'code'),
+  -- Unscramble
+  ('type', 'Unscramble the word: ppale (a fruit)', '{}', 'apple', 5, 'words'),
+  ('type', 'Unscramble the word: tgoa (an animal)', '{}', 'goat', 5, 'words'),
+  ('type', 'Unscramble the word: ouhes (where you live)', '{}', 'house', 5, 'words'),
+  ('type', 'Unscramble the word: kobo (you read it)', '{}', 'book', 5, 'words'),
+  ('type', 'Unscramble the word: oohcls (where you learn)', '{}', 'school', 5, 'words'),
+  ('type', 'Unscramble the word: nrgee (a colour)', '{}', 'green', 5, 'words'),
+  ('type', 'Unscramble the word: rtee (it grows in the forest)', '{}', 'tree', 5, 'words'),
+  ('type', 'Unscramble the word: inra (it falls from the sky)', '{}', 'rain', 5, 'words'),
+  ('type', 'Unscramble the word: ynuroje (a long trip)', '{}', 'journey', 7, 'words'),
+  ('type', 'Unscramble the word: tuiqe (very, or rather)', '{}', 'quite', 7, 'words'),
+  ('type', 'Unscramble the word: hrteoteg (with each other)', '{}', 'together', 7, 'words'),
+  ('type', 'Unscramble the word: tvrlea (go to another country)', '{}', 'travel', 7, 'words'),
+  ('type', 'Unscramble the word: dirnef (a person you like)', '{}', 'friend', 7, 'words'),
+  ('type', 'Unscramble the word: ethwaer (rain, sun, wind)', '{}', 'weather', 7, 'words'),
+  -- Translate
+  ('type', 'How do you say "skole" in English?', '{}', 'school', 5, 'words'),
+  ('type', 'How do you say "blå" in English?', '{}', 'blue', 5, 'words'),
+  ('type', 'How do you say "vindu" in English?', '{}', 'window', 5, 'words'),
+  ('type', 'How do you say "vanskelig" in English?', '{}', 'difficult', 7, 'words'),
+  ('type', 'How do you say "overraskelse" in English?', '{}', 'surprise', 7, 'words'),
+  ('type', 'How do you say "bekymret" in English?', '{}', 'worried', 7, 'words'),
+  ('type', 'How do you say "ansvar" in English?', '{}', 'responsibility', 7, 'words'),
+  -- Fix the mistake
+  ('choice', 'Which sentence is correct?', array['She are my friend.', 'She is my friend.', 'She am my friend.'], 'She is my friend.', 5, 'grammar'),
+  ('choice', 'Which sentence is correct?', array['I has a dog.', 'I have a dog.', 'I haves a dog.'], 'I have a dog.', 5, 'grammar'),
+  ('choice', 'Which sentence is correct?', array['They is happy.', 'They am happy.', 'They are happy.'], 'They are happy.', 5, 'grammar'),
+  ('choice', 'Which sentence is correct?', array['I eat a apple.', 'I eat an apple.', 'I eat the an apple.'], 'I eat an apple.', 5, 'grammar'),
+  ('choice', 'Which sentence is correct?', array['He like pizza.', 'He likes pizza.', 'He liking pizza.'], 'He likes pizza.', 5, 'grammar'),
+  ('choice', 'Which sentence is correct?', array['There are three cat.', 'There are three cats.', 'There is three cats.'], 'There are three cats.', 5, 'grammar'),
+  ('choice', 'Which sentence is correct?', array['Yesterday I goed to school.', 'Yesterday I went to school.', 'Yesterday I go to school.'], 'Yesterday I went to school.', 7, 'grammar'),
+  ('choice', 'Which sentence is correct?', array['She buyed a new bike.', 'She bought a new bike.', 'She buys a new bike yesterday.'], 'She bought a new bike.', 7, 'grammar'),
+  ('choice', 'Which sentence is correct?', array['We was at the cinema last night.', 'We were at the cinema last night.', 'We are at the cinema last night.'], 'We were at the cinema last night.', 7, 'grammar'),
+  ('choice', 'Which sentence is correct?', array['I am interested at music.', 'I am interested in music.', 'I am interested on music.'], 'I am interested in music.', 7, 'grammar'),
+  ('choice', 'Which sentence is correct?', array['He is good in football.', 'He is good at football.', 'He is good on football.'], 'He is good at football.', 7, 'grammar'),
+  ('choice', 'Which sentence is correct?', array['If it rains, we will stay home.', 'If it will rain, we will stay home.', 'If it rained, we will stay home.'], 'If it rains, we will stay home.', 7, 'grammar'),
+  -- Odd one out and clocks
+  ('choice', 'Which word does not belong?', array['apple', 'banana', 'carrot', 'orange'], 'carrot', 5, 'words'),
+  ('choice', 'Which word does not belong?', array['dog', 'cat', 'horse', 'table'], 'table', 5, 'words'),
+  ('choice', 'Which word does not belong?', array['happy', 'glad', 'cheerful', 'angry'], 'angry', 7, 'words'),
+  ('choice', 'Which word does not belong?', array['run', 'jump', 'swim', 'quickly'], 'quickly', 7, 'words'),
+  ('choice', 'The clock shows 3:30. What time is it?', array['half past three', 'half past four', 'quarter past three'], 'half past three', 5, 'clock'),
+  ('choice', 'The clock shows 4:45. What time is it?', array['quarter to five', 'quarter past four', 'twenty to five'], 'quarter to five', 7, 'clock')
 on conflict (prompt, answer) do nothing;

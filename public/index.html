@@ -87,6 +87,7 @@
       <section id="screen-task" hidden>
         <div class="pot" id="task-pot"></div>
         <h2 class="task-prompt" id="task-prompt"></h2>
+        <input class="task-input" id="task-input" type="text" inputmode="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Type your answer" maxlength="40" hidden>
         <div id="task-built" class="task-built" hidden></div>
         <div id="task-options" class="list grid"></div>
         <button class="btn" id="task-check" hidden disabled>Check</button>
@@ -147,6 +148,8 @@
       </div>
     </main>
   </div>
+  <!-- Nedtelling i oppgaverunden og i avstemmingen. -->
+  <div class="phase-timer" id="phase-timer" role="timer" hidden></div>
   <!-- Rollen din: vises bare mens du holder knappen inne. -->
   <button type="button" class="role-peek" id="role-peek" hidden>👁 Hold to see your role</button>
   <div class="role-sheet" id="role-sheet" hidden></div>

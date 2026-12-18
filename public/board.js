@@ -27,6 +27,7 @@
   let lastKey = '';
   let stageKey = '';
   let nightEnd = 0;
+  let taskEnd = 0; // når oppgaverunden eller avstemmingen slutter
   let series = null;
   let lastPhase = null;
   let lastCount = 0;
@@ -141,6 +142,14 @@
           nightEnd = Date.now() + next.night.endsIn * 1000;
           next = { ...next, night: { no: next.night.no } };
         }
+        if (next.task) {
+          taskEnd = Date.now() + next.task.endsIn * 1000;
+          next = { ...next, task: { kind: next.task.kind } };
+        }
+        if (next.voteEndsIn != null) {
+          taskEnd = Date.now() + next.voteEndsIn * 1000;
+          next = { ...next, voteEndsIn: 1 };
+        }
         state = next;
         view();
       },
@@ -219,12 +228,16 @@
     }
     lastPot = pot ? { shield: pot.shield, points: pot.points } : null;
     if (phase === 'voting' && state.doubleRound) once(`double-${state.round}`, () => { snd.sfx('vote'); fx.banner('⚖️ Double vote! Crew votes count twice.'); });
-    if (['ready', 'result'].includes(phase) && state.nightResult && state.nightResult.shielded) {
+    if (['ready', 'task', 'result'].includes(phase) && state.nightResult && state.nightResult.shielded) {
       once(`shield-${state.nightResult.night}`, () => snd.sfx('shield') || fx.banner('🛡️ The shield saved someone!'));
     }
     if (phase === 'night') once(`night-${state.night.no}`, () => snd.sfx('night') || fx.banner('🌙 Night falls'));
-    if (['ready', 'result'].includes(phase) && state.nightResult && !state.nightResult.killedId && !state.nightResult.shielded) {
+    if (['ready', 'task', 'result'].includes(phase) && state.nightResult && !state.nightResult.killedId && !state.nightResult.shielded) {
       once(`morning-${state.nightResult.night}`, () => snd.sfx('morning') || fx.banner('☀️ Morning. Nobody was killed.'));
+    }
+    if (phase === 'task' && state.nightResult && state.nightResult.killedId) {
+      const gone = state.players.find((player) => player.id === state.nightResult.killedId);
+      once(`killed-${state.nightResult.night}`, () => snd.sfx('kill') || fx.banner(`💀 ${gone ? gone.name : 'Someone'} was killed in the night.`));
     }
     fx.duelEffects({ state, once, keyPrefix: '', avatarHtml, sound: (name) => snd.sfx(name) });
     if (phase === 'over') once('over', () => {
@@ -242,7 +255,7 @@
   };
 
   function killNote(killed) {
-    if (!['ready', 'voting', 'result'].includes(state.phase)) return '';
+    if (!['ready', 'task', 'voting', 'result'].includes(state.phase)) return '';
     const quiet = Boolean(state.nightResult && !state.nightResult.killedId);
     const quietText = state.nightResult && state.nightResult.shielded ? '🛡️ The shield saved someone last night.' : '☀️ Nobody was killed last night.';
     if (killed.length) return `<div class="b-note">💀 ${esc(nameList(killed))} ${killed.length > 1 ? 'were' : 'was'} killed.${quiet ? ` ${quietText}` : ''}</div>`;
@@ -285,6 +298,14 @@
           <h2 class="b-title">Night ${state.night ? state.night.no : ''}</h2>
           <div class="b-clock" id="clock">–:––</div>
           <p class="b-text">The impostors are choosing. Everyone else: heads down and keep quiet.</p>
+        </div>`;
+      case 'task':
+        return `<div class="b-scene">
+          ${killNote(killed)}
+          <div class="b-big-emoji">🧩</div>
+          <h2 class="b-title">Task round</h2>
+          <div class="b-clock" id="clock">–:––</div>
+          <p class="b-text">Crew: solve the task on your phone and fill the pot. Look out for sabotage!</p>
         </div>`;
       case 'voting': {
         const runoff = state.inRunoff ? state.players.filter((player) => (state.candidateIds || []).includes(player.id)) : [];
@@ -374,7 +395,7 @@
   }
 
   // ---------------------------------------------------------------- Tegning
-  const PHASE_LABEL = { duel: '⚔️ Duel', lobby: '👋 Lobby', ready: '🎭 Get ready', night: '🌙 Night', voting: '🗳️ Voting', result: '📊 Result', over: '🏁 Game over', ended: '👋 Ended' };
+  const PHASE_LABEL = { duel: '⚔️ Duel', lobby: '👋 Lobby', ready: '🎭 Get ready', night: '🌙 Night', task: '🧩 Task round', voting: '🗳️ Voting', result: '📊 Result', over: '🏁 Game over', ended: '👋 Ended' };
 
   function render() {
     if (state.series !== series) {
@@ -392,7 +413,7 @@
     document.body.className = `board-page ${theme}`;
 
     $('b-phase').textContent = PHASE_LABEL[phase] || phase;
-    $('b-round').hidden = !state.round || !['voting', 'result', 'night', 'ready'].includes(phase);
+    $('b-round').hidden = !state.round || !['voting', 'result', 'night', 'task', 'ready'].includes(phase);
     $('b-round').textContent = `Round ${state.round}`;
     $('b-game').textContent = state.code;
     $('b-game').hidden = phase === 'lobby';
@@ -494,8 +515,8 @@
 
   function tickNight() {
     const clock = $('clock');
-    if (!clock || !state || state.phase !== 'night') return;
-    const left = Math.max(0, Math.ceil((nightEnd - Date.now()) / 1000));
+    if (!clock || !state || (state.phase !== 'night' && state.phase !== 'task')) return;
+    const left = Math.max(0, Math.ceil(((state.phase === 'task' ? taskEnd : nightEnd) - Date.now()) / 1000));
     clock.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
     clock.classList.toggle('low', left <= 10);
     // Når tiden er ute, spør vi straks, så morgenen kommer med en gang.

@@ -9,6 +9,8 @@
   let state = null; // tilstanden fra databasen
   let photos = {}; // spillerens id -> bilde, delt live og aldri lagret
   let selected = null;
+  let taskEnd = 0; // når oppgaverunden eller avstemmingen slutter, på denne enhetens klokke
+  let taskAutoDone = false; // oppgaveskjermen er åpnet av seg selv i denne runden
   let nightEnd = 0; // når natten slutter, målt på denne enhetens klokke
   let nightMax = 1; // lengste gjenstående tid vi har sett i natten, til fremdriftsstolpen
   let nightNo = 0;
@@ -377,6 +379,19 @@
   }
   setInterval(tickNight, 500);
 
+  // Nedtellingen i oppgaverunden og avstemmingen.
+  function tickPhase() {
+    const el = $('phase-timer');
+    const live = state && (state.phase === 'task' || (state.phase === 'voting' && state.voteEndsIn != null)) && taskEnd;
+    el.hidden = !live;
+    if (!live) return;
+    const left = Math.max(0, Math.ceil((taskEnd - Date.now()) / 1000));
+    el.textContent = `⏱ ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    el.classList.toggle('low', left <= 10);
+    if (left === 0 && watcher) watcher.refresh();
+  }
+  setInterval(tickPhase, 500);
+
   function pct() {
     return state.activeCount ? (state.voteCount / state.activeCount) * 100 : 0;
   }
@@ -421,12 +436,16 @@
     }
     lastPot = pot ? { shield: pot.shield, points: pot.points } : null;
     if (phase === 'voting' && state.doubleRound) once(`double-${state.code}-${state.round}`, () => fx.banner('⚖️ Double vote! Crew votes count twice.'));
-    if (['ready', 'result'].includes(phase) && state.nightResult && state.nightResult.shielded) {
+    if (['ready', 'task', 'result'].includes(phase) && state.nightResult && state.nightResult.shielded) {
       once(`shield-${state.code}-${state.nightResult.night}`, () => fx.banner('🛡️ The shield saved someone!'));
     }
     if (phase === 'night') once(`night-${state.code}-${state.night.no}`, () => fx.banner('🌙 Night falls'));
-    if (['ready', 'result'].includes(phase) && state.nightResult && !state.nightResult.killedId && !state.nightResult.shielded) {
+    if (['ready', 'task', 'result'].includes(phase) && state.nightResult && !state.nightResult.killedId && !state.nightResult.shielded) {
       once(`morning-${state.code}-${state.nightResult.night}`, () => fx.banner('☀️ Morning. Nobody was killed.'));
+    }
+    if (phase === 'task' && state.nightResult && state.nightResult.killedId) {
+      const gone = state.players.find((player) => player.id === state.nightResult.killedId);
+      once(`killed-${state.code}-${state.nightResult.night}`, () => fx.banner(`💀 ${gone ? gone.name : 'Someone'} was killed in the night.`));
     }
     if (phase === 'voting') {
       once(`vote-${state.code}-${state.round}`, () => fx.banner(state.inRunoff ? '⚔️ Runoff vote!' : '🗳️ Time to vote!'));
@@ -496,7 +515,7 @@
     lastOut = outNow;
     playEffects(self, killed);
     // De som er ute får en lenke til Glosemester, mens spillet pågår
-    $('out-note').hidden = !(self.eliminated && ['ready', 'night', 'voting', 'result', 'duel'].includes(phase));
+    $('out-note').hidden = !(self.eliminated && ['ready', 'night', 'task', 'voting', 'result', 'duel'].includes(phase));
 
     // Knappen for å se rollen sin finnes når læreren har lagret impostorene
     // Rollen kan bare ses én gang, før første avstemming. Databasen avgjør.
@@ -534,6 +553,15 @@
         });
         tickNight();
       }
+    } else if (phase === 'task') {
+      const impostor = state.myRole === 'impostor';
+      setHero('orange', `Game ${state.code}`, 'Task round', self.eliminated ? 'You are out of the game' : impostor ? 'Act normal. Look busy!' : 'Solve it fast!');
+      showWait({
+        avatar: self.eliminated ? avatarHtml(self) : impostor ? '🕵️' : '🧩',
+        title: killedSelf ? 'You were killed' : self.eliminated ? 'You are out' : impostor ? 'The crew is solving tasks' : 'Task time',
+        text: self.eliminated ? 'You can watch while the others work.' : impostor ? 'Look busy. The crew fills the pot. Sabotage is coming soon.' : 'Open the task and solve it.',
+        photoButton: true,
+      });
     } else if (phase === 'voting') {
       const heroTitle = state.inRunoff ? 'Runoff vote' : 'Vote';
       if (self.eliminated) {
@@ -574,7 +602,15 @@
       showWait({ avatar: '🎉', title: 'Thanks for playing!', text: 'Your teacher has ended the game.' });
     }
     // Det felles potten og oppgavene
-    const showPot = Boolean(state.pot) && ['ready', 'night', 'voting', 'result'].includes(phase);
+    const showPot = Boolean(state.pot) && ['ready', 'night', 'task', 'voting', 'result'].includes(phase);
+    // I oppgaverunden åpnes oppgaven av seg selv for crew som er inne.
+    if (phase !== 'task') taskAutoDone = false;
+    else if (!taskAutoDone && state.canTask && !self.eliminated && !taskOpen && !hangmanOpen && !arcadeOpen) {
+      taskAutoDone = true;
+      taskOpen = true;
+      usedIndexes = [];
+      loadTask();
+    }
     $('pot').hidden = !showPot || taskOpen || hangmanOpen || arcadeOpen;
     $('pot').innerHTML = showPot ? fx.potHtml(state.pot) : '';
     if (taskOpen && !state.canTask) closeTask();
@@ -616,6 +652,15 @@
           nightEnd = Date.now() + next.night.endsIn * 1000;
           nightMax = Math.max(nightMax, next.night.endsIn);
           next = { ...next, night: { no: next.night.no } };
+        }
+        // Samme med oppgaverunden og avstemmingen: tiden hører ikke med i det som sammenlignes.
+        if (next.task) {
+          taskEnd = Date.now() + next.task.endsIn * 1000;
+          next = { ...next, task: { kind: next.task.kind } };
+        }
+        if (next.voteEndsIn != null) {
+          taskEnd = Date.now() + next.voteEndsIn * 1000;
+          next = { ...next, voteEndsIn: 1 };
         }
         state = next;
         view();
@@ -907,6 +952,7 @@
     $('task-options').innerHTML = '';
     $('task-built').hidden = true;
     $('task-check').hidden = true;
+    $('task-input').hidden = true;
     try {
       task = await api.rpc('imposter_next_task', { p_code: session.code, p_secret: session.secret });
     } catch (error) {
@@ -919,9 +965,18 @@
   function drawTask() {
     $('task-prompt').textContent = task.prompt;
     const order = task.kind === 'order';
+    const typed = task.kind === 'type';
     $('task-built').hidden = !order;
-    $('task-check').hidden = !order;
-    if (order) {
+    $('task-check').hidden = !order && !typed;
+    $('task-input').hidden = !typed;
+    if (typed) {
+      $('task-input').value = '';
+      $('task-input').disabled = false;
+      $('task-check').disabled = false;
+      $('task-options').className = 'list grid';
+      $('task-options').innerHTML = '';
+      setTimeout(() => $('task-input').focus(), 50);
+    } else if (order) {
       $('task-built').innerHTML = built.map((word, index) => `<button type="button" class="chip" data-built="${index}">${esc(word)}</button>`).join('');
       $('task-options').className = 'task-bank';
       $('task-options').innerHTML = task.options
@@ -954,6 +1009,8 @@
         else if (el.dataset.option === text) el.classList.add('wrong');
       }
       $('task-next').hidden = false;
+      $('task-input').disabled = true;
+      $('task-check').hidden = true;
       if (watcher) watcher.refresh();
     } catch (error) {
       toast(error.message);
@@ -992,7 +1049,10 @@
     usedIndexes.splice(position, 1);
     drawTask();
   });
-  $('task-check').addEventListener('click', () => sendAnswer(built.join(' ')));
+  $('task-check').addEventListener('click', () => sendAnswer(task && task.kind === 'type' ? $('task-input').value : built.join(' ')));
+  $('task-input').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && task && task.kind === 'type' && $('task-input').value.trim()) sendAnswer($('task-input').value);
+  });
 
   $('photo-btn').addEventListener('click', () => $('photo-input').click());
   $('wait-photo-btn').addEventListener('click', () => $('photo-input').click());
