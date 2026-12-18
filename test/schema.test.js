@@ -493,6 +493,9 @@ const pick = (game, impostor, target) =>
 const startNight = (game, seconds) =>
   rpc('imposter_start_night', { p_code: game.code, p_host_secret: game.hostSecret, p_seconds: seconds ?? null });
 
+// Test only: skip the task round and the vote, so the next night can start.
+const toDay = (game) => db.query(`update imposter_games set phase = 'result', task_ends_at = null where code = $1`, [game.code]);
+
 async function readyGame(playerCount, impostors) {
   const game = await newGame(playerCount);
   await host(game, 'imposter_start_game');
@@ -547,7 +550,7 @@ test('when all impostors agree the night ends at once and the player is killed',
   assert.equal((await state(game)).phase, 'night', 'one of two is not a majority yet');
   await pick(game, 1, 3);
   const s = await state(game);
-  assert.equal(s.phase, 'ready');
+  assert.equal(s.phase, 'task');
   assert.deepEqual(s.killedIds, [game.players[3].id]);
   assert.equal(who(game, s, 3).eliminated, true);
   assert.equal(s.nightResult.killedId, game.players[3].id);
@@ -575,7 +578,7 @@ test('with three impostors, two that agree are a majority once everyone has chos
   assert.equal((await state(game)).phase, 'night', 'the third has not chosen yet');
   await pick(game, 2, 5);
   const s = await state(game);
-  assert.equal(s.phase, 'ready');
+  assert.equal(s.phase, 'task', 'after the night comes the task round');
   assert.deepEqual(s.killedIds, [game.players[4].id]);
 });
 
@@ -586,7 +589,7 @@ test('no majority means nobody is killed', async () => {
   await pick(game, 1, 4);
   await host(game, 'imposter_close_night');
   const s = await state(game);
-  assert.equal(s.phase, 'ready');
+  assert.equal(s.phase, 'task');
   assert.equal(s.killedIds, null);
   assert.equal(s.nightResult.killedId, null);
   assert.equal(s.activeCount, 6);
@@ -598,7 +601,7 @@ test('a night nobody chose in ends with nobody killed when the time is up', asyn
   await db.query(`update imposter_games set night_ends_at = now() - interval '1 second' where code = $1`, [game.code]);
   await assert.rejects(pick(game, 0, 1), /not night/);
   const s = await state(game, 2);
-  assert.equal(s.phase, 'ready');
+  assert.equal(s.phase, 'task');
   assert.equal(s.nightResult.killedId, null);
 });
 
@@ -608,7 +611,7 @@ test('the time limit is kept within sensible bounds', async () => {
   assert.ok((await state(game)).night.endsIn <= 300);
 });
 
-test('a night after a vote goes back to the result, and the kill can end the game', async () => {
+test('a night after a vote goes on to the task round, and the kill can end the game', async () => {
   const game = await startVoting(4, [0]);
   await castAll(game, [[0, 1], [1, 0], [2, 0], [3, 0]]);
   assert.equal((await state(game)).phase, 'over', 'the lone impostor was voted out');
@@ -620,7 +623,7 @@ test('a night after a vote goes back to the result, and the kill can end the gam
   await startNight(g2);
   await pick(g2, 0, 1);
   let s = await state(g2);
-  assert.equal(s.phase, 'result');
+  assert.equal(s.phase, 'task');
   assert.equal(who(g2, s, 1).eliminated, true);
   assert.equal(s.nightResult.killedId, g2.players[1].id);
   assert.equal(s.result.round, 1, 'the vote result is kept');
@@ -707,9 +710,11 @@ async function solve(game, player) {
   const task = await nextTask(game, player);
   return answer(game, player, task.id, await rightAnswer(task.id));
 }
+// A game in the task round: the night is over (nobody was killed) and the crew can solve tasks.
 const nightGame = async (n = 7, impostors = [0, 1]) => {
   const game = await readyGame(n, impostors);
   await startNight(game);
+  await host(game, 'imposter_close_night');
   return game;
 };
 
@@ -719,16 +724,76 @@ test('the task bank is there, and the answers never leave the database', async (
   const game = await nightGame();
   const task = await nextTask(game, 3);
   assert.deepEqual(Object.keys(task).sort(), ['id', 'kind', 'options', 'prompt']);
-  assert.ok(task.options.length >= 3);
+  assert.ok(task.options.length >= 3 || task.kind === 'type', 'typed tasks have no choices');
   assert.equal('answer' in task, false);
 });
 
-test('crew in the night and players who are out can solve tasks, nobody else', async () => {
+test('the round has a fixed rhythm: night, task round, vote, and the timers move it on', async () => {
+  const game = await readyGame(7, [0, 1]);
+  await startNight(game);
+  await db.query(`update imposter_games set night_ends_at = now() - interval '1 second' where code = $1`, [game.code]);
+  let s = await state(game, 2);
+  assert.equal(s.phase, 'task', 'the night ended by itself');
+  assert.ok(s.task.endsIn > 60 && s.task.endsIn <= 75);
+  assert.ok(['choice', 'order', 'type'].includes(s.task.kind));
+  assert.equal(await state(game, 2).then((v) => v.canTask), true);
+
+  await db.query(`update imposter_games set task_ends_at = now() - interval '1 second' where code = $1`, [game.code]);
+  s = await state(game, 2);
+  assert.equal(s.phase, 'voting', 'the task round ended by itself');
+  assert.equal(s.round, 1);
+  assert.equal(s.task, null);
+  assert.ok(s.voteEndsIn > 80 && s.voteEndsIn <= 90);
+
+  await db.query(`update imposter_games set vote_ends_at = now() - interval '1 second' where code = $1`, [game.code]);
+  s = await state(game, 2);
+  assert.equal(s.phase, 'result', 'the vote closed by itself');
+  assert.equal(s.voteEndsIn, null);
+});
+
+test('everybody gets the same kind of task in the task round, for the level of the class', async () => {
+  const game = await readyGame(7, [0]);
+  await assert.rejects(
+    rpc('imposter_set_grade', { p_code: game.code, p_host_secret: 'x'.repeat(20), p_grade: 5 }),
+    /Only the host/,
+  );
+  const setGrade = (grade) => rpc('imposter_set_grade', { p_code: game.code, p_host_secret: game.hostSecret, p_grade: grade });
+  await assert.rejects(setGrade(6), /5th grade/);
+  await setGrade(7);
+  assert.equal((await state(game)).grade, 7);
+  for (let i = 0; i < 5; i++) {
+    await startNight(game);
+    await host(game, 'imposter_close_night');
+    const kind = (await state(game)).task.kind;
+    for (const player of [2, 3, 4]) {
+      const task = await nextTask(game, player);
+      assert.equal(task.kind, kind);
+      const { rows } = await db.query('select grade from imposter_tasks where id = $1', [task.id]);
+      assert.ok([0, 7].includes(rows[0].grade), 'no 5th grade tasks for 7th grade');
+      await answer(game, player, task.id, 'x');
+    }
+    await toDay(game);
+  }
+});
+
+test('a typed answer is checked without caring about capital letters or extra spaces', async () => {
+  const game = await nightGame(7, [0]);
+  const { rows } = await db.query(`select id, answer from imposter_tasks where kind = 'type' and grade = 5 limit 1`);
+  await db.query('update imposter_players set current_task = $2 where id = $1', [game.players[3].id, rows[0].id]);
+  const result = await answer(game, 3, rows[0].id, `  ${rows[0].answer.toUpperCase()}  `);
+  assert.equal(result.correct, true);
+});
+
+test('crew in the task round and players who are out can solve tasks, nobody else', async () => {
   const lobby = await newGame(5);
   await assert.rejects(nextTask(lobby, 2), /Tasks are open/);
 
   const ready = await readyGame(6, [0]);
   await assert.rejects(nextTask(ready, 2), /Tasks are open/, 'crew who are in cannot in the day');
+
+  const night = await readyGame(6, [0]);
+  await startNight(night);
+  await assert.rejects(nextTask(night, 2), /Tasks are open/, 'crew who are in cannot at night');
 
   const game = await nightGame();
   await nextTask(game, 3);
@@ -736,10 +801,10 @@ test('crew in the night and players who are out can solve tasks, nobody else', a
   assert.equal((await state(game, 3)).canTask, true);
   assert.equal((await state(game, 0)).canTask, false);
 
-  await pick(game, 0, 3);
-  await pick(game, 1, 3);
+  await host(game, 'imposter_start_vote');
+  assert.equal((await state(game, 2)).canTask, false, 'crew who are in cannot while they vote');
+  await castAll(game, [[0, 3], [1, 3], [2, 3], [3, 0], [4, 3], [5, 3], [6, 3]]);
   assert.equal((await state(game, 3)).canTask, true, 'out players can');
-  assert.equal((await state(game, 2)).canTask, false, 'crew who are in cannot in the morning');
   await nextTask(game, 3);
 });
 
@@ -814,15 +879,18 @@ test('level 2 arms a shield that stops the next kill, once', async () => {
   assert.equal((await state(game)).pot.level, 2);
   assert.equal((await state(game)).pot.shield, true);
 
+  await toDay(game);
+  await startNight(game);
   await pick(game, 0, 3);
   await pick(game, 1, 3);
   const s = await state(game);
-  assert.equal(s.phase, 'ready');
+  assert.equal(s.phase, 'task');
   assert.equal(who(game, s, 3).eliminated, false, 'the shield saved them');
   assert.equal(s.nightResult.killedId, null);
   assert.equal(s.nightResult.shielded, true);
   assert.equal(s.pot.shield, false, 'the shield is used up');
 
+  await toDay(game);
   await startNight(game);
   await pick(game, 0, 3);
   await pick(game, 1, 3);
@@ -992,6 +1060,7 @@ test('level 4, the revive, brings back the crew member who went out last', async
   const game = await readyGame(10, [0, 1]);
   await killIdx(game, 4);
   await startNight(game);
+  await host(game, 'imposter_close_night');
   const goals = await goalsOf(game);
   await setPot(game, goals[3] - 1, 3);
   await solve(game, 5);
@@ -1009,6 +1078,8 @@ test('a revive that nobody can use waits, and saves the next crew member who goe
   await solve(game, 5);
   assert.equal((await state(game)).pot.revive, 1, 'nobody is out, so it waits');
 
+  await toDay(game);
+  await startNight(game);
   await pick(game, 0, 6);
   await pick(game, 1, 6);
   const s = await state(game);
@@ -1168,11 +1239,12 @@ test('the double kill card makes the night kill the two most picked players', as
   await pick(game, 1, 4);
   await pick(game, 2, 5);
   const s = await state(game);
-  assert.equal(s.phase, 'ready');
+  assert.equal(s.phase, 'task');
   assert.equal(who(game, s, 4).eliminated, true);
   assert.equal(who(game, s, 5).eliminated, true, 'the second most picked dies too');
   assert.deepEqual(new Set(s.killedIds), new Set([game.players[4].id, game.players[5].id]));
   // It is used up
+  await toDay(game);
   await startNight(game);
   await pick(game, 0, 6);
   await pick(game, 1, 6);
