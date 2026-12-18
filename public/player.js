@@ -100,7 +100,8 @@
     arcadeOpen = false;
     arcade.stop();
     $('role-peek').hidden = true;
-    document.body.classList.remove('has-peek');
+    $('imp-badge').hidden = true;
+    document.body.classList.remove('has-peek', 'has-imp');
     hideRole();
     if (watcher) watcher.stop();
     watcher = null;
@@ -524,6 +525,15 @@
     $('role-peek').hidden = !canPeek;
     document.body.classList.toggle('has-peek', canPeek);
     if (!canPeek) hideRole();
+    // En impostor ser rollen og lagkameratene sine hele tiden, uten å holde inne en knapp.
+    const isImpostor = state.myRole === 'impostor';
+    const badge = $('imp-badge');
+    badge.hidden = !isImpostor;
+    document.body.classList.toggle('has-imp', isImpostor);
+    if (isImpostor) {
+      const names = (state.mates || []).map((id) => (state.players.find((player) => player.id === id) || {}).name).filter(Boolean);
+      badge.innerHTML = `🎭 You are an IMPOSTOR${names.length ? ` · Team: ${esc(names.join(', '))}` : ' · Alone'}`;
+    }
     if (state.canSeeRole) once(`roles-${state.code}`, () => fx.banner('🎭 Roles are ready. You can look once: hold the button. Blue = crew, red = impostor.'));
 
     if (phase === 'lobby') {
