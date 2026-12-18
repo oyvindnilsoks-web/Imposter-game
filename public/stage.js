@@ -509,5 +509,5 @@ window.ImposterStage = (() => {
     button.addEventListener('click', () => { toggle(); draw(); });
   }
 
-  return { mount, update, play, setupButton, isOn: () => on, status: () => ({ on, running: Boolean(scene), avatars: members.size }) };
+  return { mount, update, play, setupButton, isOn: () => on, status: () => ({ on, running: Boolean(scene), avatars: members.size, h: scene ? scene.scale.height : 0, y: members.size ? Math.round(members.values().next().value.box.y) : null, home: members.size ? Math.round(members.values().next().value.home.y) : null }) };
 })();

@@ -385,8 +385,8 @@
       if (impostor) classes.push('imp');
       if (!player.connected && phase === 'lobby') classes.push('offline');
       let tag = '';
-      if (!player.eliminated && phase === 'voting') tag = player.voted ? '<span class="tag ok">✓ Voted</span>' : '<span class="tag">…</span>';
-      else if (!player.eliminated && phase === 'task') tag = `<span class="tag${player.taskOpen ? '' : ' ok'}">${player.taskOpen ? '✏️' : '✓'} ${player.taskCount || 0}</span>`;
+      if (!player.eliminated && phase === 'voting') tag = player.voted ? '<span class="tag ok">✓</span>' : '';
+      else if (!player.eliminated && phase === 'task') tag = `<span class="tag${player.taskOpen ? '' : ' ok'}">${player.taskCount || 0}</span>`;
       else if (impostor) tag = '<span class="tag imp">🎭</span>';
       else if (phase === 'result' && result && result.counts && result.counts[player.id] > 0) {
         tag = `<span class="tag${player.id === result.eliminatedId ? ' out' : ''}">${result.counts[player.id]}</span>`;
