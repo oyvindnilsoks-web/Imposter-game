@@ -21,8 +21,6 @@
   let task = null; // oppgaven som vises
   let built = []; // ordene eleven har trykket inn (setninger)
   let answering = false;
-  let roleWindowEnd = 0; // når du ikke lenger kan se rollen på nytt (ti sekunder etter første titt)
-  let roleTimer = null;
   let holding = false;
   let hangmanOpen = false;
   let arcadeOpen = false; // et av de andre arkadespillene er åpent
@@ -100,8 +98,7 @@
     arcadeOpen = false;
     arcade.stop();
     $('role-peek').hidden = true;
-    $('imp-badge').hidden = true;
-    document.body.classList.remove('has-peek', 'has-imp');
+    document.body.classList.remove('has-peek');
     hideRole();
     if (watcher) watcher.stop();
     watcher = null;
@@ -519,22 +516,12 @@
     $('out-note').hidden = !(self.eliminated && ['ready', 'night', 'task', 'voting', 'result', 'duel'].includes(phase));
 
     // Knappen for å se rollen sin finnes når læreren har lagret impostorene
-    // Rollen kan bare ses én gang, før første avstemming. Databasen avgjør.
-    if (!state.canSeeRole) roleWindowEnd = 0;
-    const canPeek = Boolean(state.canSeeRole) && !(roleWindowEnd && Date.now() > roleWindowEnd);
+    // Rollen kan ses så ofte man vil, så lenge rollene er lagret. Databasen avgjør.
+    const canPeek = Boolean(state.canSeeRole);
     $('role-peek').hidden = !canPeek;
     document.body.classList.toggle('has-peek', canPeek);
     if (!canPeek) hideRole();
-    // En impostor ser rollen og lagkameratene sine hele tiden, uten å holde inne en knapp.
-    const isImpostor = state.myRole === 'impostor';
-    const badge = $('imp-badge');
-    badge.hidden = !isImpostor;
-    document.body.classList.toggle('has-imp', isImpostor);
-    if (isImpostor) {
-      const names = (state.mates || []).map((id) => (state.players.find((player) => player.id === id) || {}).name).filter(Boolean);
-      badge.innerHTML = `🎭 You are an IMPOSTOR${names.length ? ` · Team: ${esc(names.join(', '))}` : ' · Alone'}`;
-    }
-    if (state.canSeeRole) once(`roles-${state.code}`, () => fx.banner('🎭 Roles are ready. You can look once: hold the button. Blue = crew, red = impostor.'));
+    if (state.canSeeRole) once(`roles-${state.code}`, () => fx.banner('🎭 Roles are ready. Hold the button to see your role. Blue = crew, red = impostor.'));
 
     if (phase === 'lobby') {
       setHero('', `Game ${state.code}`, "You're in!", `Hi, ${self.name}`);
@@ -1083,12 +1070,6 @@
       if (watcher) watcher.refresh();
       return;
     }
-    // Første titt starter de ti sekundene der du kan se igjen. Etterpå forsvinner knappen.
-    if (!roleWindowEnd) {
-      roleWindowEnd = Date.now() + 10000;
-      clearTimeout(roleTimer);
-      roleTimer = setTimeout(() => { lastKey = ''; view(); }, 10500);
-    }
     if (!holding) return; // du slapp før svaret kom
     const sheet = $('role-sheet');
     const byId = new Map(state.players.map((player) => [player.id, player]));
@@ -1096,7 +1077,9 @@
     const label = seen.role === 'impostor'
       ? `You are an IMPOSTOR. ${mates.length ? `Your team: ${mates.join(', ')}.` : 'You are the only impostor.'}`
       : 'You are CREW.';
-    sheet.innerHTML = `<span class="sr-only">${esc(label)}</span>`;
+    sheet.innerHTML = seen.role === 'impostor'
+      ? `<strong>🎭 IMPOSTOR</strong><span>${mates.length ? `Team: ${esc(mates.join(', '))}` : 'You are alone'}</span><span class="sr-only">${esc(label)}</span>`
+      : `<span class="sr-only">${esc(label)}</span>`;
     sheet.className = `role-sheet ${seen.role}`;
     sheet.hidden = false;
   }
