@@ -133,6 +133,10 @@
       pill = `<span class="pill${out ? ' out' : ' soft'}">${result.counts[player.id]} ${result.counts[player.id] === 1 ? 'vote' : 'votes'}</span>`;
     } else if (player.eliminated) {
       pill = '<span class="pill out">Out</span>';
+    } else if (state.phase === 'voting') {
+      pill = player.voted ? '<span class="pill ok">✓ Voted</span>' : '<span class="pill soft">Thinking…</span>';
+    } else if (state.phase === 'task') {
+      pill = `<span class="pill ${player.taskOpen ? 'sus' : 'soft'}">${player.taskOpen ? '✏️ Working' : '⏸ Idle'} · ${player.taskCount || 0}</span>`;
     } else if (!player.connected) {
       pill = '<span class="pill soft">Offline</span>';
     }

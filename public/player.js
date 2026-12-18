@@ -564,12 +564,12 @@
         tickNight();
       }
     } else if (phase === 'task') {
-      const impostor = state.myRole === 'impostor';
-      setHero('orange', `Game ${state.code}`, 'Task round', self.eliminated ? 'You are out of the game' : impostor ? 'Act normal. Look busy!' : 'Solve it fast!');
+      // Alle ser det samme her. Impostorene får oppgaver som alle andre, så de ikke skiller seg ut på tavla.
+      setHero('orange', `Game ${state.code}`, 'Task round', self.eliminated ? 'You are out of the game' : 'Solve it fast!');
       showWait({
-        avatar: self.eliminated ? avatarHtml(self) : impostor ? '🕵️' : '🧩',
-        title: killedSelf ? 'You were killed' : self.eliminated ? 'You are out' : impostor ? 'The crew is solving tasks' : 'Task time',
-        text: self.eliminated ? 'You can watch while the others work.' : impostor ? 'Look busy. The crew fills the pot. Sabotage is coming soon.' : 'Open the task and solve it.',
+        avatar: self.eliminated ? avatarHtml(self) : '🧩',
+        title: killedSelf ? 'You were killed' : self.eliminated ? 'You are out' : 'Task time',
+        text: self.eliminated ? 'You can watch while the others work.' : 'Open the task and solve it.',
         photoButton: true,
       });
     } else if (phase === 'voting') {
@@ -975,6 +975,7 @@
   function drawTask() {
     $('task-prompt').textContent = task.prompt;
     const order = task.kind === 'order';
+    $('task-note').hidden = !(state.myRole === 'impostor' && !state.comeback && state.phase === 'task');
     const typed = task.kind === 'type';
     $('task-built').hidden = !order;
     $('task-check').hidden = !order && !typed;
