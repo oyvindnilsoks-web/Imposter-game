@@ -231,11 +231,14 @@ window.ImposterStage = (() => {
   function place(member, animate) {
     const to = target(member, member.index, member.count);
     member.home = to;
+    // En gammel bevegelse stoppes, ellers kan den dra avataren til et sted som gjaldt før scenen skiftet størrelse.
+    if (member.move) member.move.stop();
+    member.move = null;
     if (!animate || reduceMotion) {
       member.box.setPosition(to.x, to.y);
       return;
     }
-    scene.tweens.add({ targets: member.box, x: to.x, y: to.y, duration: 900 + Math.random() * 500, ease: 'Sine.easeInOut' });
+    member.move = scene.tweens.add({ targets: member.box, x: to.x, y: to.y, duration: 900 + Math.random() * 500, ease: 'Sine.easeInOut' });
   }
 
   function sync() {
