@@ -233,8 +233,8 @@
     let tied = result && result.runoffIds ? state.players.filter((player) => result.runoffIds.includes(player.id) && !player.eliminated) : [];
     if (tied.length < 2) tied = []; // en drept spiller kan ha tatt plassen i omavstemmingen
 
-    // Impostorene vises aldri på hovedskjermen før spillet er slutt. De velges i en egen, skjult dialog.
-    const showImpostors = phase === 'over';
+    // Læreren ser alltid hvem impostorene er, når de er lagret. Tavla (/board) og elevene får aldri vite det.
+    const showImpostors = phase !== 'lobby' && impostorIds.length > 0;
 
     const validPick = impostorIds.length >= 1 && impostorIds.length < state.players.length - impostorIds.length;
     const enoughToStart = state.players.length >= state.minPlayers;
@@ -392,7 +392,7 @@
     if (phase === 'lobby' && !enoughToStart) hint = `You need at least ${state.minPlayers} players to start (${state.players.length}/${state.minPlayers}).`;
     else if (phase === 'ready') {
       hint = validPick
-        ? `✅ ${impostorIds.length} ${impostorIds.length === 1 ? 'impostor' : 'impostors'} saved (hidden here). Players can peek at their role once. Next: start the night, or open the vote.`
+        ? `✅ ${impostorIds.length} ${impostorIds.length === 1 ? 'impostor' : 'impostors'} saved. You can see them here, and impostors see their role on their own phone. Next: start the night, or open the vote.`
         : 'Pick the impostors first. Nobody else will see them.';
     } else if (phase === 'night') hint = 'Everyone else keeps quiet. The night ends when most impostors agree, or when the time is up. If they do not agree, nobody is killed.';
     else if (phase === 'voting') hint = 'The vote closes by itself when everyone has voted.';
@@ -476,8 +476,8 @@
     $('create-btn').disabled = !api.isReady;
   });
 
-  // Dialog for å velge impostorer. Innholdet er sløret til læreren trykker Show, og valget
-  // sendes først når læreren trykker Save. Ingenting av det vises på hovedskjermen.
+  // Dialog for å velge impostorer. Listen vises uten blur (Hide skjuler den om andre ser skjermen),
+  // og valget sendes først når læreren trykker Save.
   function validDraft() {
     const count = picker.draft.size;
     return count >= 1 && count < state.players.length - count;
@@ -489,7 +489,7 @@
     $('imp-stage').classList.toggle('blurred', !picker.shown);
     $('imp-show').hidden = picker.shown;
     $('imp-hide').hidden = !picker.shown;
-    // Før Show tegnes ingen valg, så ingenting kan skimtes gjennom uskarpheten.
+    // Er listen skjult med Hide, tegnes ingen valg, så ingenting kan skimtes gjennom uskarpheten.
     $('imp-list').innerHTML = state.players.map((player, index) => {
       const marked = picker.shown && picker.draft.has(player.id);
       return `<li><button type="button" class="row pick${marked ? ' imp' : ''}" style="--i:${index}" data-id="${esc(player.id)}" tabindex="${picker.shown ? 0 : -1}">
@@ -505,7 +505,7 @@
       return `<button type="button" class="chip${on ? ' on' : ''}" data-n="${n}" ${ok ? '' : 'disabled'}>${n}</button>`;
     }).join('');
     if (!picker.shown && picker.random && validDraft()) {
-      $('imp-hint').textContent = `${count} random ${count === 1 ? 'impostor' : 'impostors'} picked. Nobody has seen who. Tap Save, or Show to look.`;
+      $('imp-hint').textContent = `${count} random ${count === 1 ? 'impostor' : 'impostors'} picked. Tap Save, or pick again.`;
     } else if (!picker.shown) $('imp-hint').textContent = '';
     else if (count === 0) $('imp-hint').textContent = 'Tap the players who are the impostors.';
     else if (validDraft()) $('imp-hint').textContent = `${count} picked. Tap Save when you are done.`;
@@ -514,7 +514,7 @@
   }
 
   function openPicker() {
-    picker = { open: true, shown: false, random: false, draft: new Set((state && state.impostorIds) || []) };
+    picker = { open: true, shown: true, random: false, draft: new Set((state && state.impostorIds) || []) };
     renderPicker();
   }
 
