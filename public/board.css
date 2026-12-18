@@ -315,3 +315,7 @@ html.board { font-size: clamp(12px, min(1.2vw, 2.05vh), 44px); }
 .b-stagewrap.scene-on > .b-stage { padding-bottom: calc(var(--band, 0px) + 0.5vh); }
 /* Teksten i tavla blir litt mindre når scenen er på, så avatarene får plass under */
 .b-stagewrap.scene-on:not([data-phase="lobby"]) > .b-stage .b-scene { zoom: 0.78; }
+/* Oppgaverunden: scenen tar mesteparten av plassen, så teksten blir liten og ligger øverst */
+.b-stagewrap.scene-on[data-phase="task"] > .b-stage .b-scene { zoom: 0.6; gap: 0.6vh; }
+.b-stagewrap.scene-on[data-phase="task"] > .b-stage .b-big-emoji,
+.b-stagewrap.scene-on[data-phase="task"] > .b-stage .b-text { display: none; }
