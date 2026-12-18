@@ -1280,7 +1280,7 @@ const seeRole = (game, player) =>
 const ago = (game, player, seconds) =>
   db.query(`update imposter_players set role_seen_at = now() - make_interval(secs => $2) where id = $1`, [game.players[player].id, seconds]);
 
-test('a player can see their role once, before the first vote', async () => {
+test('a player can see their role as often as they like once the roles are saved', async () => {
   const lobby = await newGame(5);
   await assert.rejects(seeRole(lobby, 0), /not ready yet/);
   const game = await readyGame(6, [0, 1]);
@@ -1294,25 +1294,21 @@ test('a player can see their role once, before the first vote', async () => {
   assert.equal(imp.role, 'impostor');
   assert.deepEqual(imp.mates, [game.players[1].id]);
 
-  // A second look in the first ten seconds is fine, after that it is not
+  // Looking again is always fine, also much later and after votes have started
   await seeRole(game, 3);
-  await ago(game, 3, 30);
-  await assert.rejects(seeRole(game, 3), /already seen/);
-  assert.equal((await state(game, 3)).canSeeRole, false);
-  assert.equal((await state(game, 4)).canSeeRole, true, 'the others still can');
+  await ago(game, 3, 3600);
+  assert.equal((await seeRole(game, 3)).role, 'crew');
+  await host(game, 'imposter_start_vote');
+  assert.equal((await state(game, 4)).canSeeRole, true);
+  assert.deepEqual((await seeRole(game, 1)).mates, [game.players[0].id]);
 });
 
-test('the role cannot be seen after the first vote starts, and a new pick of impostors gives everyone a new look', async () => {
+test('a new pick of impostors gives everyone a new look', async () => {
   const game = await readyGame(6, [0, 1]);
   await seeRole(game, 3);
-  await ago(game, 3, 30);
   await setImpostors(game, [2]);
-  assert.equal((await state(game, 3)).canSeeRole, true, 'new roles, a new look');
+  assert.equal((await state(game, 3)).canSeeRole, true);
   assert.equal((await seeRole(game, 2)).role, 'impostor');
-
-  await host(game, 'imposter_start_vote');
-  assert.equal((await state(game, 4)).canSeeRole, false);
-  await assert.rejects(seeRole(game, 4), /before the first vote/);
 });
 
 test('the role can also be seen in the night before the first vote', async () => {
