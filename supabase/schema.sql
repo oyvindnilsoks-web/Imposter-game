@@ -149,6 +149,10 @@ create table if not exists imposter_tasks (
   unique (prompt, answer)
 );
 
+-- How many tasks each player has answered in the task round. Everybody, impostors too, so the board
+-- can show who is working without showing roles.
+alter table imposter_players add column if not exists task_answers integer not null default 0;
+
 alter table imposter_tasks drop constraint if exists imposter_tasks_kind_check;
 alter table imposter_tasks add constraint imposter_tasks_kind_check check (kind in ('choice', 'order', 'type'));
 alter table imposter_tasks add column if not exists grade integer not null default 0;
@@ -806,7 +810,7 @@ begin
 
   v_back := 'task';
   delete from imposter_night_picks where game_code = v_game.code;
-  update imposter_players set current_task = null where game_code = v_game.code;
+  update imposter_players set current_task = null, task_answers = 0 where game_code = v_game.code;
 
   update imposter_games
      set phase = v_back,
@@ -1214,7 +1218,7 @@ immutable
 as $$
   select case
     when p_eliminated then p_phase in ('ready', 'night', 'task', 'voting', 'result')
-    else p_phase = 'task' and not p_impostor
+    else p_phase = 'task'
   end;
 $$;
 
@@ -1484,7 +1488,7 @@ begin
 
   insert into imposter_task_log (game_code, player_id, task_id, round, correct, counted)
   values (v_game.code, v_me.id, v_task.id, v_game.round, v_correct, v_counted);
-  update imposter_players set current_task = null where id = v_me.id;
+  update imposter_players set current_task = null, task_answers = task_answers + 1 where id = v_me.id;
 
   if v_comeback and v_correct then
     v_points := v_me.comeback_points + 1;
@@ -1747,7 +1751,14 @@ begin
              'name', name,
              'avatar', avatar,
              'eliminated', eliminated,
-             'connected', last_seen > now() - interval '15 seconds'
+             'connected', last_seen > now() - interval '15 seconds',
+             -- Open to everybody, and the same for every role: how many tasks, and if one is open.
+             'taskCount', case when v_game.phase = 'task' then task_answers else null end,
+             'taskOpen', case when v_game.phase = 'task' then (current_task is not null and not eliminated) else null end,
+             -- Who has voted, never for whom.
+             'voted', case when v_game.phase = 'voting' then exists (
+               select 1 from imposter_votes v where v.game_code = imposter_players.game_code and v.round = v_game.round and v.voter_id = imposter_players.id
+             ) else null end
            ) order by joined_at, id
          ), '[]'::jsonb)
     into v_players

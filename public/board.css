@@ -315,3 +315,14 @@ html.board { font-size: clamp(12px, min(1.2vw, 2.05vh), 44px); }
 .b-stagewrap.scene-on > .b-stage { padding-bottom: calc(var(--band, 0px) + 0.5vh); }
 /* Teksten i tavla blir litt mindre når scenen er på, så avatarene får plass under */
 .b-stagewrap.scene-on:not([data-phase="lobby"]) > .b-stage .b-scene { zoom: 0.78; }
+/* Oppgaverunden: scenen tar mesteparten av plassen, så teksten blir liten og ligger øverst */
+.b-stagewrap.scene-on[data-phase="task"] > .b-stage .b-scene { zoom: 0.6; gap: 0.6vh; }
+.b-stagewrap.scene-on[data-phase="task"] > .b-stage .b-big-emoji,
+.b-stagewrap.scene-on[data-phase="task"] > .b-stage .b-text { display: none; }
+
+/* Fasestripe i toppen: aktiv fase lyser, ferdige faser er dempet */
+.b-chip.strip { display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.3rem 0.8rem; }
+.b-chip.strip b { padding: 0.15rem 0.7rem; border-radius: 99px; font-weight: 600; opacity: 0.55; }
+.b-chip.strip b.on { opacity: 1; font-weight: 800; background: var(--orange, #ff9d2e); color: #fff; }
+.b-chip.strip b.done { opacity: 0.8; }
+.b-chip.strip i { font-style: normal; opacity: 0.5; }

@@ -535,7 +535,7 @@
         photoButton: true,
       });
     } else if (phase === 'night') {
-      setHero('night', `Night ${state.night.no}`, 'Night', self.eliminated ? 'You are out of the game' : 'Stay quiet');
+      setHero('night', `Step 1 of 4 · Night ${state.night.no}`, 'Night', self.eliminated ? 'You are out of the game' : 'Stay quiet');
       if (state.myRole === 'impostor' && !self.eliminated) {
         renderNight(self);
       } else if (state.myRole === 'crew' && !self.eliminated) {
@@ -551,21 +551,21 @@
         tickNight();
       }
     } else if (phase === 'task') {
-      const impostor = state.myRole === 'impostor';
-      setHero('orange', `Game ${state.code}`, 'Task round', self.eliminated ? 'You are out of the game' : impostor ? 'Act normal. Look busy!' : 'Solve it fast!');
+      // Alle ser det samme her. Impostorene får oppgaver som alle andre, så de ikke skiller seg ut på tavla.
+      setHero('orange', 'Step 2 of 4 · Task', 'Task round', self.eliminated ? 'You are out of the game' : 'Solve it fast! Every right answer helps the team.');
       showWait({
-        avatar: self.eliminated ? avatarHtml(self) : impostor ? '🕵️' : '🧩',
-        title: killedSelf ? 'You were killed' : self.eliminated ? 'You are out' : impostor ? 'The crew is solving tasks' : 'Task time',
-        text: self.eliminated ? 'You can watch while the others work.' : impostor ? 'Look busy. The crew fills the pot. Sabotage is coming soon.' : 'Open the task and solve it.',
+        avatar: self.eliminated ? avatarHtml(self) : '🧩',
+        title: killedSelf ? 'You were killed' : self.eliminated ? 'You are out' : 'Task time',
+        text: self.eliminated ? 'You can watch while the others work.' : 'Open the task and solve it.',
         photoButton: true,
       });
     } else if (phase === 'voting') {
       const heroTitle = state.inRunoff ? 'Runoff vote' : 'Vote';
       if (self.eliminated) {
-        setHero('orange', title, heroTitle, 'You are out of the game');
+        setHero('orange', `Step 3 of 4 · Vote`, heroTitle, 'You are out of the game');
         showWait({ avatar: avatarHtml(self), title: killedSelf ? 'You were killed' : 'You are out', text: 'You can watch while the others vote.', progress: pct(), photoButton: true });
       } else if (state.myVote) {
-        setHero('orange', title, heroTitle, 'Your vote is in');
+        setHero('orange', `Step 3 of 4 · Vote`, heroTitle, 'Your vote is in');
         showWait({
           avatar: '🗳️',
           title: 'Vote sent',
@@ -573,11 +573,11 @@
           progress: pct(),
         });
       } else {
-        setHero('orange', title, heroTitle, 'Who do you think is the impostor?');
+        setHero('orange', `Step 3 of 4 · Vote`, heroTitle, 'Who do you think is the impostor?');
         renderVote(self);
       }
     } else if (phase === 'result') {
-      setHero(state.result.eliminatedId ? 'sage' : 'orange', title, 'Result', self.eliminated ? 'You are out of the game' : 'You are still in');
+      setHero(state.result.eliminatedId ? 'sage' : 'orange', 'Step 4 of 4 · Result', 'Result', self.eliminated ? 'You are out of the game' : 'You are still in');
       renderResult(self);
     } else if (phase === 'duel') {
       renderDuel(self);
@@ -962,6 +962,7 @@
   function drawTask() {
     $('task-prompt').textContent = task.prompt;
     const order = task.kind === 'order';
+    $('task-note').hidden = !(state.myRole === 'impostor' && !state.comeback && state.phase === 'task');
     const typed = task.kind === 'type';
     $('task-built').hidden = !order;
     $('task-check').hidden = !order && !typed;

@@ -797,9 +797,9 @@ test('crew in the task round and players who are out can solve tasks, nobody els
 
   const game = await nightGame();
   await nextTask(game, 3);
-  await assert.rejects(nextTask(game, 0), /Tasks are open/, 'impostors who are in cannot');
+  await nextTask(game, 0); // impostors work too, so they do not stand out. Their answers do not count.
   assert.equal((await state(game, 3)).canTask, true);
-  assert.equal((await state(game, 0)).canTask, false);
+  assert.equal((await state(game, 0)).canTask, true);
 
   await host(game, 'imposter_start_vote');
   assert.equal((await state(game, 2)).canTask, false, 'crew who are in cannot while they vote');
@@ -1544,4 +1544,42 @@ test('players who are out keep their table during the duel, and a new round clea
   await host(game, 'imposter_new_round');
   const s = await state(game);
   assert.equal(s.duel, null);
+});
+
+test('the board can see who is working, the same for crew and impostors, and who has voted', async () => {
+  const game = await nightGame(8, [0, 1]);
+  let s = await state(game);
+  assert.ok(s.players.every((player) => player.taskCount === 0 && player.taskOpen === false));
+  assert.ok(s.players.every((player) => player.voted === null), 'voting has not started');
+  await nextTask(game, 0);
+  await nextTask(game, 3);
+  s = await state(game);
+  assert.equal(who(game, s, 0).taskOpen, true);
+  assert.equal(who(game, s, 3).taskOpen, true);
+  assert.equal(who(game, s, 4).taskOpen, false);
+
+  // An impostor's answer shows up like a crew member's, and adds nothing to the pot.
+  const imp = await solve(game, 0, true);
+  const crew = await solve(game, 3, true);
+  s = await state(game);
+  assert.equal(who(game, s, 0).taskCount, 1);
+  assert.equal(who(game, s, 3).taskCount, 1);
+  assert.equal(who(game, s, 0).taskOpen, false);
+  assert.equal(s.pot.points, 1, 'only the crew answer counted');
+  assert.equal(imp.correct, crew.correct);
+  assert.deepEqual(Object.keys(who(game, s, 0)).sort(), Object.keys(who(game, s, 3)).sort(), 'no extra field for impostors');
+
+  await host(game, 'imposter_start_vote');
+  await vote(game, 2, 4);
+  s = await state(game);
+  assert.equal(who(game, s, 2).voted, true);
+  assert.equal(who(game, s, 5).voted, false);
+  assert.equal(who(game, s, 2).taskCount, null, 'task numbers only show in the task round');
+  assert.equal('target' in who(game, s, 2) || 'votedFor' in who(game, s, 2), false, 'never who they voted for');
+
+  await toDay(game);
+  await startNight(game);
+  await host(game, 'imposter_close_night');
+  s = await state(game);
+  assert.ok(s.players.every((player) => player.taskCount === 0), 'the count starts over each round');
 });

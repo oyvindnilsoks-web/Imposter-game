@@ -139,9 +139,39 @@ window.ImposterStage = (() => {
     s.glow = s.add.circle(0, 0, 90, 0xff9f1c, 0.16).setDepth(0).setVisible(false);
 
     s.ground = s.add.rectangle(0, 0, width, 6, 0xffffff, 0.12).setOrigin(0, 0.5).setDepth(0);
+    buildJar(s);
     layout();
     s.scale.on('resize', layout);
     sync();
+  }
+
+  // Pottekrukka vises i oppgaverunden. Den fylles mot neste nivå, og viser bare det felles tallet.
+  function buildJar(s) {
+    const g = s.add.graphics();
+    const fill = s.add.graphics();
+    const label = s.add.text(0, 0, '', { fontFamily: 'Poppins, sans-serif', fontSize: '18px', fontStyle: '700', color: '#fff3c4', stroke: '#000000', strokeThickness: 4 }).setOrigin(0.5, 0);
+    const title = s.add.text(0, 0, '🍯', { fontSize: '30px' }).setOrigin(0.5, 1);
+    s.jar = s.add.container(0, 0, [fill, g, title, label]).setDepth(4).setAlpha(0);
+    s.jar.parts = { g, fill, label, title, w: 90, h: 120 };
+    s.jar.shownPoints = 0;
+  }
+
+  function drawJar() {
+    const { jar } = scene;
+    const { state } = latest;
+    const { g, fill, label, w, h } = jar.parts;
+    const pot = state.pot;
+    const goal = pot && pot.goals ? pot.goals[Math.min(pot.level, pot.goals.length - 1)] : 1;
+    const part = pot ? Math.min(1, pot.points / Math.max(1, goal)) : 0;
+    g.clear();
+    g.lineStyle(5, 0xffffff, 0.85);
+    g.strokeRoundedRect(-w / 2, -h / 2, w, h, 16);
+    fill.clear();
+    fill.fillStyle(0xffd166, 0.9);
+    const fh = Math.max(0, (h - 10) * part);
+    if (fh > 0) fill.fillRoundedRect(-w / 2 + 5, h / 2 - 5 - fh, w - 10, fh, 10);
+    label.setText(pot ? `${pot.points} / ${goal}` : '').setY(h / 2 + 6);
+    jar.parts.title.setY(-h / 2 - 2);
   }
 
   function layout() {
@@ -149,7 +179,8 @@ window.ImposterStage = (() => {
     const { width, height } = scene.scale;
     scene.nightShade.setSize(width, height);
     const m = latest ? metrics() : { cy: height * 0.85, size: 40 };
-    scene.ground.setPosition(0, m.cy + m.size / 2 - 2).setSize(width, 4);
+    scene.ground.setPosition(0, m.cy + m.size / 2 - 2).setSize(width, 4).setVisible(!m.task);
+    scene.jar.setPosition(width - Math.max(70, width * 0.09), height - m.band + 70 + (m.task ? 40 : 0));
     scene.fire.setPosition(width * 0.5, m.cy);
     scene.glow.setPosition(width * 0.5, m.cy - 10);
     if (latest) sync();
@@ -161,6 +192,18 @@ window.ImposterStage = (() => {
     const { width, height } = scene.scale;
     const lobby = latest && latest.state.phase === 'lobby';
     const count = Math.max(1, latest ? Math.min(MAX_AVATARS, latest.state.players.length) : 1);
+    if (latest && latest.state.phase === 'task') {
+      // Oppgaverunden: scenen blir høy, og hver avatar får en egen pult i et rutenett.
+      const band = Math.round(height * 0.64);
+      const areaW = width * 0.78;
+      const areaH = band - 30;
+      const cols = Math.min(count, Math.max(1, Math.round(Math.sqrt((count * areaW) / areaH))));
+      const rows = Math.ceil(count / cols);
+      const cellW = areaW / cols;
+      const cellH = areaH / rows;
+      const size = Math.max(26, Math.min(80, cellW * 0.6, cellH * 0.46));
+      return { width, height, band, size, cy: height - 20, lobby: false, task: { cols, rows, cellW, cellH, x0: width * 0.04, y0: height - band + 10 } };
+    }
     const band = lobby ? 64 : Math.round(height * 0.25);
     const fit = width / (count + 1.2);
     const size = lobby ? Math.min(40, fit) : Math.max(30, Math.min(84, band * 0.55, fit));
@@ -174,8 +217,13 @@ window.ImposterStage = (() => {
     const phase = latest.state.phase;
     const slot = (index + 0.5) / Math.max(1, count);
     const x = m.width * (0.07 + slot * 0.86);
+    if (phase === 'task' && m.task) {
+      const col = index % m.task.cols;
+      const row = Math.floor(index / m.task.cols);
+      return { x: m.task.x0 + (col + 0.5) * m.task.cellW, y: m.task.y0 + (row + 0.42) * m.task.cellH };
+    }
     if (phase === 'lobby') return { x: m.width * (0.08 + Math.random() * 0.84), y: m.cy - Math.random() * 10 };
-    if (phase === 'voting') return { x, y: m.cy - (index % 2) * 8 };
+    if (phase === 'voting') return { x, y: m.cy - (index % 2) * 8 - (member.voted ? 22 : 0) };
     if (phase === 'over') return { x, y: m.cy - (index % 3) * 6 };
     return { x, y: m.cy };
   }
@@ -183,11 +231,14 @@ window.ImposterStage = (() => {
   function place(member, animate) {
     const to = target(member, member.index, member.count);
     member.home = to;
+    // En gammel bevegelse stoppes, ellers kan den dra avataren til et sted som gjaldt før scenen skiftet størrelse.
+    if (member.move) member.move.stop();
+    member.move = null;
     if (!animate || reduceMotion) {
       member.box.setPosition(to.x, to.y);
       return;
     }
-    scene.tweens.add({ targets: member.box, x: to.x, y: to.y, duration: 900 + Math.random() * 500, ease: 'Sine.easeInOut' });
+    member.move = scene.tweens.add({ targets: member.box, x: to.x, y: to.y, duration: 900 + Math.random() * 500, ease: 'Sine.easeInOut' });
   }
 
   function sync() {
@@ -219,8 +270,14 @@ window.ImposterStage = (() => {
         const sprite = scene.add.image(0, 0, key);
         const label = scene.add.text(0, 0, player.name, { fontFamily: 'Poppins, sans-serif', fontSize: '14px', fontStyle: '600', color: '#ffffff', stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5, 0);
         const zzz = scene.add.text(0, 0, '💤', { fontSize: '20px' }).setOrigin(0.5, 1).setVisible(false);
-        const box = scene.add.container(scene.scale.width / 2, scene.scale.height * 0.8, [shadow, sprite, label, zzz]).setDepth(3);
-        member = { box, sprite, shadow, label, zzz, index, count: players.length, ghost: false, bob: null };
+        // Til oppgaverunden: pult, ikon for oppgaven, fremdriftsring, tenkeboble. Til avstemmingen: hake.
+        const desk = scene.add.rectangle(0, 0, 10, 10, 0x6d4cff, 0.4).setVisible(false);
+        const ring = scene.add.graphics().setVisible(false);
+        const icon = scene.add.text(0, 0, '', { fontSize: '24px' }).setOrigin(0.5).setVisible(false);
+        const bubble = scene.add.text(0, 0, '💭', { fontSize: '22px' }).setOrigin(0.5, 1).setVisible(false);
+        const check = scene.add.text(0, 0, '✅', { fontSize: '22px' }).setOrigin(0.5, 1).setVisible(false);
+        const box = scene.add.container(scene.scale.width / 2, scene.scale.height * 0.8, [shadow, desk, ring, sprite, label, zzz, icon, bubble, check]).setDepth(3);
+        member = { box, sprite, shadow, label, zzz, desk, ring, icon, bubble, check, index, count: players.length, ghost: false, bob: null, answers: 0, voted: false, thinking: null };
         members.set(player.id, member);
         // spretter inn
         box.setScale(0);
@@ -241,6 +298,7 @@ window.ImposterStage = (() => {
         scene.tweens.add({ targets: member.box, alpha: ghost ? 0.38 : 1, duration: 600 });
       }
       member.zzz.setVisible(phase === 'night' && !ghost);
+      decorate(member, player, phase, size, state);
 
       // liten hopping eller flyting så scenen lever
       if (!reduceMotion && !member.bob) {
@@ -251,12 +309,77 @@ window.ImposterStage = (() => {
     setPhase(phase, players);
   }
 
+  // Oppgaverunden og avstemmingen: bare det som er åpent for alle (antall svar, om en oppgave er åpen, hvem som har stemt).
+  const KIND_ICON = { type: '🔐', choice: '❓', order: '🧱' };
+  function decorate(member, player, phase, size, state) {
+    const task = phase === 'task';
+    const answers = task ? player.taskCount || 0 : 0;
+    member.desk.setVisible(task).setPosition(0, size * 0.5).setSize(size * 1.7, size * 0.34).setDisplaySize(size * 1.7, size * 0.34);
+    member.icon.setVisible(task).setText(KIND_ICON[state.task && state.task.kind] || '🧩').setFontSize(Math.round(size * 0.46)).setPosition(size * 0.62, -size * 0.5);
+    member.bubble.setVisible(task && Boolean(player.taskOpen) && !player.eliminated).setPosition(-size * 0.5, -size * 0.55).setFontSize(Math.round(size * 0.42));
+    if (task && player.taskOpen && !reduceMotion && !member.thinking) {
+      member.thinking = scene.tweens.add({ targets: member.bubble, y: member.bubble.y - 5, duration: 450, yoyo: true, repeat: -1 });
+    } else if ((!task || !player.taskOpen) && member.thinking) {
+      member.thinking.stop();
+      member.thinking = null;
+    }
+    // Ringen fylles når eleven svarer (4 er det mest hver kan gi potten på en runde)
+    member.ring.setVisible(task).clear();
+    if (task) {
+      const r = size * 0.62;
+      member.ring.lineStyle(4, 0xffffff, 0.25).strokeCircle(0, 0, r);
+      if (answers > 0) {
+        member.ring.lineStyle(5, 0xffd166, 1).beginPath().arc(0, 0, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, answers / 4), false).strokePath();
+      }
+      if (answers > member.answers && !reduceMotion) {
+        scene.tweens.add({ targets: member.box, scale: 1.22, duration: 160, yoyo: true, ease: 'Sine.easeOut' });
+        const spark = scene.add.text(member.box.x, member.box.y - size * 0.7, '✨', { fontSize: `${Math.round(size * 0.5)}px` }).setOrigin(0.5).setDepth(6);
+        scene.tweens.add({ targets: spark, y: spark.y - 40, alpha: 0, duration: 900, onComplete: () => spark.destroy() });
+      }
+    }
+    member.answers = answers;
+
+    const voted = phase === 'voting' && Boolean(player.voted) && !player.eliminated;
+    member.check.setVisible(voted).setPosition(0, -size * 0.55).setFontSize(Math.round(size * 0.4));
+    if (voted !== member.voted) {
+      member.voted = voted;
+      place(member, true);
+      if (voted && !reduceMotion) scene.tweens.add({ targets: member.box, scale: 1.18, duration: 140, yoyo: true });
+    }
+
+    // Under natten ligger avatarene og sover.
+    const sleeping = phase === 'night' && !player.eliminated;
+    const angle = sleeping ? 80 : 0;
+    if (member.sprite.angle !== angle) {
+      if (reduceMotion) member.sprite.setAngle(angle);
+      else scene.tweens.add({ targets: member.sprite, angle, duration: 700, ease: 'Sine.easeInOut' });
+    }
+  }
+
+  // Stjerner flyr fra noen som arbeider til krukka når potten vokser. De velges tilfeldig, så de sier ingenting om hvem som svarte hva.
+  function potStars(points) {
+    const jar = scene.jar;
+    const gained = points - jar.shownPoints;
+    jar.shownPoints = points;
+    if (gained <= 0 || reduceMotion || latest.state.phase !== 'task') return;
+    const list = [...members.values()].filter((member) => !member.ghost);
+    for (let i = 0; i < Math.min(6, gained); i++) {
+      const from = list[Math.floor(Math.random() * list.length)];
+      if (!from) return;
+      const star = scene.add.text(from.box.x, from.box.y, '⭐', { fontSize: '26px' }).setOrigin(0.5).setDepth(7);
+      scene.tweens.add({ targets: star, x: jar.x, y: jar.y, scale: 0.6, duration: 900 + i * 150, delay: i * 120, ease: 'Sine.easeIn', onComplete: () => star.destroy() });
+    }
+  }
+
   let shown = null;
   function setPhase(phase, players) {
     const key = `${phase}:${players.length}`;
     const changed = shown !== key;
     shown = key;
     scene.tweens.add({ targets: scene.night, alpha: phase === 'night' ? 1 : 0, duration: 900 });
+    scene.tweens.add({ targets: scene.jar, alpha: phase === 'task' ? 1 : 0, duration: 500 });
+    if (latest.state.pot) potStars(latest.state.pot.points);
+    drawJar();
     scene.fire.emitting = false;
     scene.glow.setVisible(false);
     if (changed) players.forEach((player) => { const member = members.get(player.id); if (member) place(member, true); });
@@ -389,5 +512,5 @@ window.ImposterStage = (() => {
     button.addEventListener('click', () => { toggle(); draw(); });
   }
 
-  return { mount, update, play, setupButton, isOn: () => on, status: () => ({ on, running: Boolean(scene), avatars: members.size }) };
+  return { mount, update, play, setupButton, isOn: () => on, status: () => ({ on, running: Boolean(scene), avatars: members.size, h: scene ? scene.scale.height : 0, y: members.size ? Math.round(members.values().next().value.box.y) : null, home: members.size ? Math.round(members.values().next().value.home.y) : null }) };
 })();
