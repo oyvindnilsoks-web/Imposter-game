@@ -287,7 +287,9 @@ window.ImposterStage = (() => {
       member.index = index;
       member.count = players.length;
       member.sprite.setDisplaySize(size, size);
-      member.label.setY(size / 2 + 2).setFontSize(Math.max(11, Math.min(16, size * 0.24))).setVisible(!m.lobby);
+      member.label.setY(size / 2 + 2).setFontSize(Math.max(11, Math.min(16, size * 0.24)));
+      const labelSpace = m.task ? m.task.cellW : m.width * 0.86 / players.length;
+      member.label.setVisible(!m.lobby && member.label.width + 4 <= labelSpace);
       member.shadow.setPosition(0, size / 2 - 2).setDisplaySize(size * 0.9, size * 0.22);
       member.zzz.setY(-size / 2 - 2);
 

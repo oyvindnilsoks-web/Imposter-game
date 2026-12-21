@@ -75,7 +75,7 @@
 
         <!-- Hvor i runden vi er: lyser opp steget som gjelder nå -->
         <ol class="steps" id="steps" aria-label="Game steps">
-          <li data-step="lobby">Join</li><li data-step="pick">Pick</li><li data-step="night">Night</li><li data-step="task">Task</li><li data-step="vote">Vote</li><li data-step="result">Result</li>
+          <li data-step="lobby">Join</li><li data-step="pick">Pick</li><li data-step="night">Night</li><li data-step="task">Task</li><li data-step="vote">Talk &amp; vote</li><li data-step="result">Result</li>
         </ol>
         <div class="grade-pick" id="grade-pick" hidden>
           <span>Task level:</span>
@@ -93,10 +93,10 @@
         <button class="btn secondary" id="kill-btn" hidden>💀 Someone was killed</button>
         <button class="btn secondary" id="revive-btn" hidden>💚 Bring someone back</button>
         <button class="link-btn" id="end-btn" hidden>End game</button>
-        </details>
         <button class="btn secondary" id="night-end-btn" hidden>End the night now</button>
-        <button class="btn" id="vote-btn" hidden></button>
         <button class="btn secondary" id="close-btn" hidden>Close vote now</button>
+        </details>
+        <button class="btn" id="vote-btn" hidden></button>
         <button class="btn secondary" id="duel-random-btn" hidden>🎲 Random move for anyone who has not chosen</button>
         <div class="hint" id="action-hint"></div>
         <a class="board-link" id="board-link" target="_blank" rel="noopener" hidden>📺 Show the game on the board <span id="board-url"></span></a>
@@ -133,7 +133,7 @@
   <div class="modal" id="kill-modal" role="dialog" aria-modal="true" aria-labelledby="kill-title" hidden>
     <div class="modal-card">
       <h2 id="kill-title">Who was killed?</h2>
-      <p class="lead">The player is out of the game, and everyone sees it. Then start the vote.</p>
+      <p class="lead">The player is out of the game, and everyone sees it. Follow the next step on the host screen.</p>
       <ul class="list grid" id="kill-list"></ul>
       <div class="modal-actions">
         <button type="button" class="btn secondary" id="kill-cancel">Cancel</button>

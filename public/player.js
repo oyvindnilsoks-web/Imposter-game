@@ -188,12 +188,12 @@
     ));
     if (!candidates.some((player) => player.id === selected)) selected = null;
 
-    $('vote-title').textContent = state.inRunoff ? 'Runoff: who is the impostor?' : 'Who is the impostor?';
+    $('vote-title').textContent = state.inRunoff ? 'Vote again' : 'Who is the impostor?';
     $('vote-lead').textContent = state.inRunoff
-      ? 'These players had the same number of votes. Pick one.'
+      ? 'It’s a tie. Pick one of these players.'
       : state.doubleRound && !self.isImpostorUnknown
         ? 'Double vote! The crew votes count twice this round.'
-        : 'You only have one vote, so choose carefully.';
+        : 'Talk to a partner. Then tap a name and vote.';
 
     $('vote-list').innerHTML = candidates
       .map((player, index) => `<li><button class="row choice${isFresh('vote', player.id) ? ' fresh' : ''}${player.id === selected ? ' selected' : ''}" style="--i:${index}" data-id="${esc(player.id)}">
@@ -531,7 +531,7 @@
       showWait({
         avatar: avatarHtml(self),
         title: killedSelf ? 'You were killed' : self.eliminated ? 'You are out' : 'The game has started',
-        text: self.eliminated ? 'You can watch while the others play.' : 'Your teacher will open the vote.',
+        text: self.eliminated ? 'You can watch while the others play.' : state.canSeeRole ? 'Check your role. Keep it secret. Night is next.' : 'Wait for your role.',
         photoButton: true,
       });
     } else if (phase === 'night') {
@@ -653,7 +653,7 @@
         // Samme med oppgaverunden og avstemmingen: tiden hører ikke med i det som sammenlignes.
         if (next.task) {
           taskEnd = Date.now() + next.task.endsIn * 1000;
-          next = { ...next, task: { kind: next.task.kind } };
+          next = { ...next, task: { kind: next.task.kind, night: next.task.night, canSteal: next.task.canSteal } };
         }
         if (next.voteEndsIn != null) {
           taskEnd = Date.now() + next.voteEndsIn * 1000;
@@ -962,7 +962,6 @@
   function drawTask() {
     $('task-prompt').textContent = task.prompt;
     const order = task.kind === 'order';
-    $('task-note').hidden = !(state.myRole === 'impostor' && !state.comeback && state.phase === 'task');
     const typed = task.kind === 'type';
     $('task-built').hidden = !order;
     $('task-check').hidden = !order && !typed;
@@ -1056,7 +1055,6 @@
   $('wait-photo-btn').addEventListener('click', () => $('photo-input').click());
 
   // Rollen vises bare mens knappen holdes inne, så ingen ser den over skulderen.
-  // Rollen hentes fra databasen når knappen trykkes, og bare én gang (før første avstemming). Den vises som en
   // liten farge mens knappen holdes inne: blå er crew, rød er impostor. Teksten er skjult for skjermlesere.
   async function showRole() {
     if (!state || !state.canSeeRole || !session) return;
@@ -1082,6 +1080,13 @@
       ? `<strong>🎭 IMPOSTOR</strong><span>${mates.length ? `Team: ${esc(mates.join(', '))}` : 'You are alone'}</span><span class="sr-only">${esc(label)}</span>`
       : `<span class="sr-only">${esc(label)}</span>`;
     sheet.className = `role-sheet ${seen.role}`;
+    if (seen.role === 'impostor' && state.task) {
+      sheet.insertAdjacentHTML('beforeend', '<small>Your answers do not fill the pot.</small>');
+      if (state.task.canSteal) {
+        sheet.insertAdjacentHTML('beforeend', '<span id="steal">↑ Slide here: −5 seconds</span>');
+        $('steal').dataset.night = state.task.night;
+      }
+    }
     sheet.hidden = false;
   }
 
@@ -1098,7 +1103,33 @@
     try { peek.setPointerCapture(event.pointerId); } catch { /* ikke alle nettlesere */ }
     showRole();
   });
-  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) peek.addEventListener(type, hideRole);
+  function overSteal(event) {
+    const target = $('steal');
+    if (!target || !holding) return false;
+    const rect = target.getBoundingClientRect();
+    return event.clientX >= rect.left && event.clientX <= rect.right &&
+      event.clientY >= rect.top && event.clientY <= rect.bottom;
+  }
+
+  peek.addEventListener('pointermove', (event) => {
+    const target = $('steal');
+    if (!target) return;
+    const armed = overSteal(event);
+    target.classList.toggle('armed', armed);
+    target.textContent = armed ? 'Let go: −5 seconds' : '↑ Slide here: −5 seconds';
+  });
+  peek.addEventListener('pointerup', async (event) => {
+    const night = overSteal(event) ? Number($('steal').dataset.night) : null;
+    hideRole();
+    if (night === null || !session) return;
+    try {
+      await api.rpc('imposter_sabotage', { p_code: session.code, p_secret: session.secret, p_night: night });
+    } catch (error) {
+      toast(error.message);
+    }
+    if (watcher) watcher.refresh();
+  });
+  for (const type of ['pointercancel', 'lostpointercapture']) peek.addEventListener(type, hideRole);
   peek.addEventListener('contextmenu', (event) => event.preventDefault());
   document.addEventListener('visibilitychange', () => { if (document.hidden) hideRole(); });
   $('photo-input').addEventListener('change', async (event) => {

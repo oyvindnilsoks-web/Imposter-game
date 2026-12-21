@@ -5,14 +5,13 @@
 (() => {
   const RECENT_KEY = 'imposter-board';
   const CODE_PATTERN = /^[A-HJ-NP-Z2-9]{4}$/;
-  const STARTERS = [
-    'I think it’s … because …',
-    'I don’t think it’s … because …',
-    'Where were you last night?',
-    'I agree with … / I disagree with …',
-    'It can’t be …, because …',
-    'Why did you vote for …?',
-  ];
+  // Keep one sentence on screen long enough for both partners to speak.
+  function starter(grade, round) {
+    const prompts = grade === 7
+      ? ['I think it’s … because …', 'I agree with … because …', 'I trust … because …']
+      : ['I think it’s …', 'I trust …', 'I agree with …'];
+    return prompts[(round - 1) % prompts.length];
+  }
 
   const api = window.ImposterApi;
   const fx = window.ImposterFx;
@@ -35,7 +34,6 @@
   let lastPot = null;
   let lastOut = null;
   let effectsReady = false;
-  let starterIndex = 0;
   const played = new Set();
   const seen = new Set();
 
@@ -144,7 +142,7 @@
         }
         if (next.task) {
           taskEnd = Date.now() + next.task.endsIn * 1000;
-          next = { ...next, task: { kind: next.task.kind } };
+          next = { ...next, task: { kind: next.task.kind, secondsLost: next.task.secondsLost } };
         }
         if (next.voteEndsIn != null) {
           taskEnd = Date.now() + next.voteEndsIn * 1000;
@@ -303,19 +301,19 @@
         return `<div class="b-scene">
           ${killNote(killed)}
           <div class="b-big-emoji">🧩</div>
-          <h2 class="b-title">Task round</h2>
+          <h2 class="b-title" id="task-message" aria-live="polite">Task round</h2>
           <div class="b-clock" id="clock">–:––</div>
-          <p class="b-text">Phones out! Solve the task on your phone to fill the team pot.</p>
+          <p class="b-text">Solve tasks on your phone to fill the team pot.</p>
         </div>`;
       case 'voting': {
         const runoff = state.inRunoff ? state.players.filter((player) => (state.candidateIds || []).includes(player.id)) : [];
         return `<div class="b-scene">
           ${killNote(killed)}
-          <h2 class="b-title">${state.inRunoff ? 'Runoff vote!' : `Round ${round}: Vote!`}</h2>
+          <h2 class="b-title">${state.inRunoff ? 'Vote again!' : `Talk &amp; vote`}</h2>
           ${runoff.length ? `<div class="b-faces">${runoff.map((player) => `<div class="b-face"><div class="avatar big">${avatarHtml(player)}</div>${esc(player.name)}</div>`).join('<div class="b-face" style="align-self:center;font-size:2rem">VS</div>')}</div>` : ''}
           ${ring(state.voteCount, state.activeCount)}
-          <div class="b-starter" id="starter">“${esc(STARTERS[starterIndex % STARTERS.length])}”</div>
-          <p class="b-text">📱 Vote on your phone</p>
+          <div class="b-starter" id="starter">“${esc(starter(state.grade, round))}”</div>
+          <p class="b-text">${state.inRunoff ? 'Pick one of these players.' : 'Talk to a partner. Then vote on your phone.'}</p>
         </div>`;
       }
       case 'result': {
@@ -456,6 +454,10 @@
       lastVotes = state.voteCount;
     }
 
+    if (phase === 'task' && state.task.secondsLost) {
+      $('task-message').textContent = `⏱ Sabotage! ${state.task.secondsLost} seconds lost`;
+    }
+
     // Spillerne
     const count = state.players.length;
     $('b-count').textContent = phase === 'lobby' || phase === 'ready' ? `${count} joined` : `${state.activeCount} left of ${count}`;
@@ -534,16 +536,6 @@
     }
   }
   setInterval(tickNight, 500);
-
-  // Setningsstartere under avstemmingen bytter hvert 8. sekund.
-  setInterval(() => {
-    starterIndex++;
-    const el = $('starter');
-    if (!el) return;
-    const fresh = el.cloneNode(false);
-    fresh.textContent = `“${STARTERS[starterIndex % STARTERS.length]}”`;
-    el.replaceWith(fresh);
-  }, 8000);
 
   // Viser «Reconnecting» hvis vi ikke har hørt noe på lenge.
   window.addEventListener('offline', () => { if (code) $('offline').hidden = false; });

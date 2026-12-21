@@ -151,6 +151,7 @@ create table if not exists imposter_tasks (
 
 -- How many tasks each player has answered in the task round. Everybody, impostors too, so the board
 -- can show who is working without showing roles.
+alter table imposter_players add column if not exists sabotaged boolean not null default false;
 alter table imposter_players add column if not exists task_answers integer not null default 0;
 
 alter table imposter_tasks drop constraint if exists imposter_tasks_kind_check;
@@ -810,7 +811,7 @@ begin
 
   v_back := 'task';
   delete from imposter_night_picks where game_code = v_game.code;
-  update imposter_players set current_task = null, task_answers = 0 where game_code = v_game.code;
+  update imposter_players set current_task = null, task_answers = 0, sabotaged = false where game_code = v_game.code;
 
   update imposter_games
      set phase = v_back,
@@ -1439,6 +1440,30 @@ begin
 end;
 $$;
 
+-- Lock the game before claiming the action so simultaneous requests share one deadline.
+create or replace function imposter_sabotage(p_code text, p_secret text, p_night integer)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  g imposter_games;
+begin
+  select * into g from imposter_games where code = upper(btrim(p_code)) for update;
+  if not found or g.phase <> 'task' or g.night_no is distinct from p_night
+     or g.task_ends_at is null or g.task_ends_at < clock_timestamp() + interval '15 seconds' then
+    raise exception 'Too late!';
+  end if;
+  update imposter_players set sabotaged = true
+   where game_code = g.code and secret = p_secret and is_impostor and not eliminated and not sabotaged;
+  if not found then
+    raise exception 'You cannot do that now.';
+  end if;
+  update imposter_games set task_ends_at = task_ends_at - interval '5 seconds' where code = g.code;
+end;
+$$;
+
 -- Player: answer the task. A right answer adds a point to the team pot, unless you are an impostor
 -- or you have reached the limit for this round. Nobody can tell which answers counted.
 create or replace function imposter_answer_task(p_code text, p_secret text, p_task integer, p_answer text)
@@ -1820,6 +1845,10 @@ begin
     'nightResult', case when v_game.phase in ('ready', 'task', 'result') then v_game.night_result else null end,
     'task', case when v_game.phase = 'task' then jsonb_build_object(
       'endsIn', greatest(0, ceil(extract(epoch from (v_game.task_ends_at - now())))::integer),
+      'night', v_game.night_no,
+      'secondsLost', (select count(*) * 5 from imposter_players where game_code = v_game.code and sabotaged),
+      'canSteal', exists (select 1 from imposter_players where id = v_me and is_impostor and not eliminated and not sabotaged)
+        and v_game.task_ends_at >= now() + interval '15 seconds',
       'kind', v_game.task_kind
     ) else null end,
     'voteEndsIn', case when v_game.phase = 'voting' and v_game.vote_ends_at is not null
@@ -1973,6 +2002,7 @@ revoke all on function imposter_set_grade(text, text, integer) from public;
 revoke all on function imposter_night_pick(text, text, uuid) from public;
 revoke all on function imposter_close_night(text, text) from public;
 revoke all on function imposter_next_task(text, text) from public;
+revoke all on function imposter_sabotage(text, text, integer) from public;
 revoke all on function imposter_answer_task(text, text, integer, text) from public;
 revoke all on function imposter_can_task(text, boolean, boolean) from public, anon, authenticated;
 revoke all on function imposter_pot_goals(integer) from public, anon, authenticated;
@@ -2014,6 +2044,7 @@ grant execute on function imposter_night_pick(text, text, uuid) to anon, authent
 grant execute on function imposter_close_night(text, text) to anon, authenticated;
 grant execute on function imposter_new_round(text, text) to anon, authenticated;
 grant execute on function imposter_next_task(text, text) to anon, authenticated;
+grant execute on function imposter_sabotage(text, text, integer) to anon, authenticated;
 grant execute on function imposter_answer_task(text, text, integer, text) to anon, authenticated;
 
 grant execute on function imposter_use_card(text, text) to anon, authenticated;

@@ -251,7 +251,7 @@
 
     // Header
     if (phase === 'lobby') setHero('', `Game ${state.code}`, 'Lobby', 'Waiting for students to scan the QR code.');
-    else if (phase === 'ready') setHero('', `Game ${state.code}`, 'The game is on', 'Pick the impostors in secret, then open the vote.');
+    else if (phase === 'ready') setHero('', `Game ${state.code}`, 'The game is on', validPick ? 'Check your role. Keep it secret.' : 'Pick the impostors in secret.');
     else if (phase === 'night') setHero('night', `Game ${state.code}`, 'Night', 'The impostors are choosing.');
     else if (phase === 'task') setHero('orange', `Game ${state.code}`, 'Task round', 'The crew solves tasks on their phones.');
     else if (phase === 'voting') setHero('orange', `Game ${state.code}`, state.inRunoff ? `Round ${round} · Runoff` : `Round ${round}`, 'The vote is open.');
@@ -291,6 +291,7 @@
       if (lastPhase === 'lobby' && phase === 'ready') snd.sfx('start');
       if (lastPhase !== 'voting' && phase === 'voting') snd.sfx('vote');
     }
+    if (lastPhase !== phase) $('more-box').open = false;
     lastPhase = phase;
     lastCount = state.players.length;
 
@@ -372,8 +373,13 @@
     const finished = phase === 'ended' || phase === 'over';
     $('start-btn').hidden = phase !== 'lobby';
     $('start-btn').disabled = !enoughToStart;
-    $('vote-btn').hidden = phase !== 'ready' && phase !== 'result' && phase !== 'task';
-    $('vote-btn').textContent = phase === 'task' ? 'Skip to the vote' : tied.length && phase === 'result' ? 'Start runoff vote' : `Start round ${round + 1} vote`;
+    const runoff = phase === 'result' && tied.length >= 2;
+    const nightReady = state.activeCount >= 3 && !runoff && (phase === 'result' || (phase === 'ready' && validPick));
+    const voteReady = canVote && !nightReady && ['ready', 'result'].includes(phase);
+    $('vote-btn').hidden = !voteReady;
+    $('vote-btn').textContent = runoff ? 'Vote again · tied players only' : 'Start vote';
+    $('night-btn').textContent = phase === 'result' ? '🌙 Next round · Start night' : '🌙 Start night';
+    $('night-btn').disabled = !nightReady;
     $('grade-pick').hidden = phase !== 'lobby' && phase !== 'ready';
     for (const chip of $('grade-pick').querySelectorAll('[data-grade]')) chip.classList.toggle('on', Number(chip.dataset.grade) === state.grade);
     $('vote-btn').disabled = !canVote;
@@ -382,13 +388,12 @@
     $('imp-btn').hidden = phase !== 'ready';
     $('imp-btn').textContent = validPick ? 'Change impostors' : 'Pick impostors';
     $('imp-btn').classList.toggle('secondary', validPick);
-    const nightReady = state.activeCount >= 3 && (phase === 'result' || (phase === 'ready' && validPick));
     $('night-start').hidden = !nightReady;
     $('night-end-btn').hidden = phase !== 'night';
     $('revive-btn').hidden = !(['ready', 'result', 'duel', 'over'].includes(phase) && state.players.some((player) => player.eliminated));
     $('kill-btn').hidden = !((phase === 'ready' && validPick) || phase === 'result');
     $('end-btn').hidden = finished || phase === 'night' || phase === 'task';
-    $('more-box').hidden = ['kill-btn', 'revive-btn', 'end-btn'].every((id) => $(id).hidden);
+    $('more-box').hidden = ['kill-btn', 'revive-btn', 'end-btn', 'night-end-btn', 'close-btn'].every((id) => $(id).hidden);
     $('again-btn').hidden = !finished;
     $('new-btn').hidden = !finished;
 
@@ -398,8 +403,6 @@
     else if (phase === 'ready') nextId = validPick ? (nightReady ? 'night-btn' : 'vote-btn') : 'imp-btn';
     else if (phase === 'result') nextId = canVote ? (nightReady ? 'night-btn' : 'vote-btn') : 'end-btn';
     else if (finished) nextId = 'again-btn';
-    // Når natten er neste steg, er avstemningen et alternativ og skal ikke rope like høyt
-    $('vote-btn').classList.toggle('secondary', nextId !== 'vote-btn' && phase !== 'task');
     for (const id of ['start-btn', 'imp-btn', 'night-btn', 'vote-btn', 'again-btn']) $(id).classList.toggle('next-step', id === nextId);
     const step = { lobby: 'lobby', ready: validPick ? 'night' : 'pick', night: 'night', task: 'task', voting: 'vote', result: 'result', duel: 'result', over: 'result', ended: 'result' }[phase];
     for (const li of $('steps').children) {
@@ -411,11 +414,15 @@
     if (phase === 'lobby' && !enoughToStart) hint = `You need at least ${state.minPlayers} players to start (${state.players.length}/${state.minPlayers}).`;
     else if (phase === 'ready') {
       hint = validPick
-        ? `✅ ${impostorIds.length} ${impostorIds.length === 1 ? 'impostor' : 'impostors'} saved. You can see them here, and impostors see their role on their own phone. Next: start the night, or open the vote.`
-        : 'Pick the impostors first. Nobody else will see them.';
-    } else if (phase === 'task') hint = 'Now: everyone solves tasks on their phones. The vote starts by itself when the time is up. You can skip to the vote.';
-    else if (phase === 'night') hint = 'Everyone else keeps quiet. The night ends when most impostors agree, or when the time is up. If they do not agree, nobody is killed.';
-    else if (phase === 'voting') hint = 'Now: everyone votes on their phones. It closes by itself when everyone has voted.';
+        ? 'Ask everyone to check their role in secret. Then start the night.'
+        : 'Pick the impostors in secret.';
+    } else if (phase === 'task') hint = 'Everyone works on their phone. The vote opens automatically.';
+    else if (phase === 'night') hint = 'Keep quiet. Tasks start when the impostors agree or time runs out.';
+    else if (phase === 'voting') hint = state.inRunoff
+      ? 'Vote again. Choose only from the tied players.'
+      : 'Ask pairs to use the sentence on the board. Then vote. The vote closes automatically.';
+    else if (runoff) hint = 'Tie! Vote again before the next night.';
+    else if (phase === 'result' && nightReady) hint = 'Read the result together. Start the next night when everyone is ready.';
     else if (phase === 'duel') hint = 'The two players choose on their phones. Show the board so everyone can watch! If a phone is off, use the random button.';
     else if (phase === 'result' && !canVote) hint = 'Not enough players are left for another vote.';
     $('action-hint').textContent = hint;
