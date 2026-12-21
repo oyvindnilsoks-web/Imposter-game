@@ -1516,8 +1516,8 @@ begin
 end;
 $$;
 
--- Player: see your role. Only once, and only before the first vote. You can look again for ten
--- seconds, in case the first look was missed. After that the role is never shown again.
+-- Player: see your role (and your team, if you are an impostor). You can look as often as you like
+-- once the roles are saved.
 create or replace function imposter_see_role(p_code text, p_secret text)
 returns jsonb
 language plpgsql
@@ -1540,11 +1540,8 @@ begin
   if not exists (select 1 from imposter_players where game_code = v_game.code and is_impostor) then
     raise exception 'The roles are not ready yet.';
   end if;
-  if v_game.round > 0 or v_game.phase not in ('ready', 'night') then
-    raise exception 'You can only see your role before the first vote.';
-  end if;
-  if v_me.role_seen_at is not null and v_me.role_seen_at < now() - interval '10 seconds' then
-    raise exception 'You have already seen your role.';
+  if v_game.phase = 'lobby' then
+    raise exception 'The roles are not ready yet.';
   end if;
   if v_me.role_seen_at is null then
     update imposter_players set role_seen_at = now() where id = v_me.id;
@@ -1809,8 +1806,7 @@ begin
     'mission', v_mission,
     'card', v_card,
     'canSeeRole', case when v_me is null or not v_roles_set then false
-      else v_game.round = 0 and v_game.phase in ('ready', 'night')
-           and (v_my_row.role_seen_at is null or v_my_row.role_seen_at >= now() - interval '10 seconds')
+      else v_game.phase <> 'lobby'
     end,
     'comeback', v_comeback,
     'ghost', v_ghost,
