@@ -841,3 +841,7 @@ body.has-peek .sheet { padding-bottom: 104px; }
 .board-link { display: block; margin: 14px 0 4px; padding: 10px 14px; font-size: 14px; font-weight: 600; color: var(--ink); text-decoration: none; background: var(--card); border: 2px dashed var(--line); border-radius: 14px; }
 .board-link span { display: block; font-size: 12px; font-weight: 400; color: var(--muted); word-break: break-all; }
 .board-link:hover { border-color: var(--orange); }
+
+.more { margin-top: 12px; }
+.more summary { cursor: pointer; text-align: center; font-size: 14px; color: var(--muted); padding: 6px; }
+.more .btn { margin-top: 8px; }

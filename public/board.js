@@ -297,7 +297,7 @@
           <div class="b-moon">🌙</div>
           <h2 class="b-title">Night ${state.night ? state.night.no : ''}</h2>
           <div class="b-clock" id="clock">–:––</div>
-          <p class="b-text">The impostors are choosing. Everyone else: heads down and keep quiet.</p>
+          <p class="b-text">Heads down and keep quiet. The impostors are choosing.</p>
         </div>`;
       case 'task':
         return `<div class="b-scene">
@@ -305,7 +305,7 @@
           <div class="b-big-emoji">🧩</div>
           <h2 class="b-title">Task round</h2>
           <div class="b-clock" id="clock">–:––</div>
-          <p class="b-text">Crew: solve the task on your phone and fill the pot. Look out for sabotage!</p>
+          <p class="b-text">Phones out! Solve the task on your phone to fill the team pot.</p>
         </div>`;
       case 'voting': {
         const runoff = state.inRunoff ? state.players.filter((player) => (state.candidateIds || []).includes(player.id)) : [];
@@ -414,8 +414,13 @@
     const theme = phase === 'night' ? 'night' : phase === 'voting' ? 'vote' : phase === 'duel' ? 'duel' : phase === 'over' ? (state.winner === 'crew' ? 'win' : 'lose') : 'day';
     document.body.className = `board-page ${theme}`;
 
-    $('b-phase').textContent = PHASE_LABEL[phase] || phase;
-    $('b-round').hidden = !state.round || !['voting', 'result', 'night', 'task', 'ready'].includes(phase);
+    // Fasestripe: klassen ser hvor vi er i rytmen Night, Task, Vote, Result
+    const STEP_OF = { night: 0, task: 1, voting: 2, result: 3, duel: 3 };
+    const stepNo = STEP_OF[phase];
+    $('b-phase').classList.toggle('strip', stepNo !== undefined);
+    $('b-phase').innerHTML = stepNo === undefined ? esc(PHASE_LABEL[phase] || phase)
+      : ['🌙 Night', '✏️ Task', '🗳️ Vote', '📣 Result'].map((label, i) => `<b class="${i === stepNo ? 'on' : i < stepNo ? 'done' : ''}">${label}</b>`).join('<i>›</i>');
+    $('b-round').hidden = !state.round || !['result', 'ready'].includes(phase);
     $('b-round').textContent = `Round ${state.round}`;
     $('b-game').textContent = state.code;
     $('b-game').hidden = phase === 'lobby';

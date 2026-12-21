@@ -388,6 +388,7 @@
     $('revive-btn').hidden = !(['ready', 'result', 'duel', 'over'].includes(phase) && state.players.some((player) => player.eliminated));
     $('kill-btn').hidden = !((phase === 'ready' && validPick) || phase === 'result');
     $('end-btn').hidden = finished || phase === 'night' || phase === 'task';
+    $('more-box').hidden = ['kill-btn', 'revive-btn', 'end-btn'].every((id) => $(id).hidden);
     $('again-btn').hidden = !finished;
     $('new-btn').hidden = !finished;
 
@@ -397,6 +398,8 @@
     else if (phase === 'ready') nextId = validPick ? (nightReady ? 'night-btn' : 'vote-btn') : 'imp-btn';
     else if (phase === 'result') nextId = canVote ? (nightReady ? 'night-btn' : 'vote-btn') : 'end-btn';
     else if (finished) nextId = 'again-btn';
+    // Når natten er neste steg, er avstemningen et alternativ og skal ikke rope like høyt
+    $('vote-btn').classList.toggle('secondary', nextId !== 'vote-btn' && phase !== 'task');
     for (const id of ['start-btn', 'imp-btn', 'night-btn', 'vote-btn', 'again-btn']) $(id).classList.toggle('next-step', id === nextId);
     const step = { lobby: 'lobby', ready: validPick ? 'night' : 'pick', night: 'night', task: 'task', voting: 'vote', result: 'result', duel: 'result', over: 'result', ended: 'result' }[phase];
     for (const li of $('steps').children) {
@@ -410,9 +413,9 @@
       hint = validPick
         ? `✅ ${impostorIds.length} ${impostorIds.length === 1 ? 'impostor' : 'impostors'} saved. You can see them here, and impostors see their role on their own phone. Next: start the night, or open the vote.`
         : 'Pick the impostors first. Nobody else will see them.';
-    } else if (phase === 'task') hint = 'The crew solves tasks on their phones, and the vote starts by itself when the time is up. You can skip to the vote.';
+    } else if (phase === 'task') hint = 'Now: everyone solves tasks on their phones. The vote starts by itself when the time is up. You can skip to the vote.';
     else if (phase === 'night') hint = 'Everyone else keeps quiet. The night ends when most impostors agree, or when the time is up. If they do not agree, nobody is killed.';
-    else if (phase === 'voting') hint = 'The vote closes by itself when everyone has voted.';
+    else if (phase === 'voting') hint = 'Now: everyone votes on their phones. It closes by itself when everyone has voted.';
     else if (phase === 'duel') hint = 'The two players choose on their phones. Show the board so everyone can watch! If a phone is off, use the random button.';
     else if (phase === 'result' && !canVote) hint = 'Not enough players are left for another vote.';
     $('action-hint').textContent = hint;

@@ -89,15 +89,17 @@
           <button class="btn orange" id="night-btn">🌙 Start the night</button>
           <label class="night-secs">Time <select id="night-secs"><option value="30">30 s</option><option value="60" selected>1 min</option><option value="90">1.5 min</option><option value="120">2 min</option></select></label>
         </div>
+        <details class="more" id="more-box" hidden><summary>More options</summary>
         <button class="btn secondary" id="kill-btn" hidden>💀 Someone was killed</button>
-        <button class="btn secondary" id="night-end-btn" hidden>End the night now</button>
         <button class="btn secondary" id="revive-btn" hidden>💚 Bring someone back</button>
+        <button class="link-btn" id="end-btn" hidden>End game</button>
+        </details>
+        <button class="btn secondary" id="night-end-btn" hidden>End the night now</button>
         <button class="btn" id="vote-btn" hidden></button>
         <button class="btn secondary" id="close-btn" hidden>Close vote now</button>
         <button class="btn secondary" id="duel-random-btn" hidden>🎲 Random move for anyone who has not chosen</button>
         <div class="hint" id="action-hint"></div>
         <a class="board-link" id="board-link" target="_blank" rel="noopener" hidden>📺 Show the game on the board <span id="board-url"></span></a>
-        <button class="link-btn" id="end-btn" hidden>End game</button>
         <button class="btn orange" id="again-btn" hidden>🔄 New round, same players</button>
         <button class="btn secondary" id="new-btn" hidden>Create new game</button>
       </div>
