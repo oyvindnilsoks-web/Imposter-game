@@ -308,7 +308,7 @@ test('names are cleaned up, and a name can only be used once', async () => {
 
   const long = await rpc('imposter_join_game', { p_code: game.code, p_name: 'x'.repeat(50), p_secret: secret() });
   assert.ok(long.playerId);
-  assert.equal((await state(game)).players[1].name.length, 20);
+  assert.equal((await state(game)).players[1].name.length, 30);
 });
 
 test('only the host can control the game', async () => {
@@ -852,7 +852,7 @@ test('one player can add at most 4 points in a round', async () => {
 
 test('the goals grow with the number of players', async () => {
   const game = await nightGame(10, [0, 1]);
-  assert.deepEqual((await state(game)).pot.goals, [30, 60, 100, 150, 210, 280]);
+  assert.deepEqual((await state(game)).pot.goals, [15, 30, 50, 70, 90, 120]);
 });
 
 test('level 1 shows one crew member who is in to everyone, as a clue', async () => {
@@ -871,30 +871,66 @@ test('level 1 shows one crew member who is in to everyone, as a clue', async () 
   assert.equal((await state(game, 0)).clueIds.length, 1, 'impostors see it too');
 });
 
-test('level 2 arms a shield that stops the next kill, once', async () => {
+test('level 2 gives more time in the task rounds that follow, and no shield', async () => {
   const game = await nightGame(8, [0, 1]);
+  assert.ok((await state(game)).task.endsIn <= 75);
   const goals = (await state(game)).pot.goals;
   await db.query('update imposter_games set pot = $2, pot_level = 1 where code = $1', [game.code, goals[1] - 1]);
   await solve(game, 5);
   assert.equal((await state(game)).pot.level, 2);
-  assert.equal((await state(game)).pot.shield, true);
+  assert.equal((await state(game)).pot.shield, false);
+  await toDay(game);
+  await startNight(game);
+  await host(game, 'imposter_close_night');
+  const { endsIn } = (await state(game)).task;
+  assert.ok(endsIn > 75 && endsIn <= 90, 'fifteen seconds more');
+});
 
+test('the crew earns a shield with two right answers for each player who is in', async () => {
+  const game = await nightGame(8, [0, 1]);
+  let s = await state(game);
+  assert.deepEqual(s.shield, { points: 0, goal: 16, ready: false });
+  await db.query('update imposter_games set round_points = 15 where code = $1', [game.code]);
+  await solve(game, 0);
+  assert.equal((await state(game)).shield.ready, false, 'an impostor does not help');
+  await solve(game, 5);
+  s = await state(game);
+  assert.deepEqual(s.shield, { points: 16, goal: 16, ready: true });
+  assert.equal(s.pot.shield, true);
+  await solve(game, 6);
+  assert.equal((await state(game)).shield.points, 16, 'never shown above the goal');
+
+  // The shield stops the next kill.
   await toDay(game);
   await startNight(game);
   await pick(game, 0, 3);
   await pick(game, 1, 3);
-  const s = await state(game);
+  s = await state(game);
   assert.equal(s.phase, 'task');
   assert.equal(who(game, s, 3).eliminated, false, 'the shield saved them');
   assert.equal(s.nightResult.killedId, null);
   assert.equal(s.nightResult.shielded, true);
-  assert.equal(s.pot.shield, false, 'the shield is used up');
+  assert.deepEqual(s.shield, { points: 0, goal: 16, ready: false }, 'a new shield must be earned');
 
+  // Without a new shield the next kill works, and the goal follows the players who are left.
   await toDay(game);
   await startNight(game);
   await pick(game, 0, 3);
   await pick(game, 1, 3);
-  assert.equal(who(game, await state(game), 3).eliminated, true, 'the next kill works');
+  s = await state(game);
+  assert.equal(who(game, s, 3).eliminated, true);
+  assert.equal(s.shield.goal, 15, 'seven who are in, one who is out');
+});
+
+test('a shield lasts one night, also when nobody is attacked', async () => {
+  const game = await nightGame(8, [0, 1]);
+  await db.query('update imposter_games set shield_ready = true where code = $1', [game.code]);
+  await toDay(game);
+  await startNight(game);
+  await host(game, 'imposter_close_night');
+  const s = await state(game);
+  assert.equal(s.nightResult.shielded, false);
+  assert.equal(s.shield.ready, false);
 });
 
 test('the pot starts over with a new round', async () => {
@@ -1204,7 +1240,7 @@ test('the steal card takes points from the pot and gives a new mission', async (
   await setPot(game, 30, 1);
   assert.equal(await useCard(game, 0), 'steal');
   const s = await state(game);
-  assert.equal(s.pot.points, 18, 'twice the number of players is taken, 12');
+  assert.equal(s.pot.points, 24, 'one point for each player is taken, 6');
   assert.equal(s.pot.level, 1, 'levels that are reached stay');
   const mine = await state(game, 0);
   assert.equal(mine.card, null);
@@ -1584,31 +1620,70 @@ test('the board can see who is working, the same for crew and impostors, and who
   assert.ok(s.players.every((player) => player.taskCount === 0), 'the count starts over each round');
 });
 
-test('clock sabotage is private, once per active impostor per night, with a ten-second floor', async () => {
+const sabotage = (game, player, kind, night) =>
+  rpc('imposter_sabotage', { p_code: game.code, p_secret: game.players[player].secret, p_night: night, p_kind: kind });
+
+test('sabotage: one for each impostor in a round, and nobody else can do it', async () => {
   const game = await nightGame();
-  const night = (await state(game)).task.night;
-  const steal = (i, n = night) => rpc('imposter_sabotage', {
-    p_code: game.code, p_secret: game.players[i].secret, p_night: n,
-  });
+  const { night } = (await state(game)).task;
   const before = await state(game);
-  assert.equal(before.task.canSteal, false);
-  assert.equal((await state(game, 0)).task.canSteal, true);
-  await assert.rejects(steal(3), /cannot/);
-  const attempts = await Promise.allSettled([steal(0), steal(0)]);
-  assert.equal(attempts.filter(a => a.status === 'fulfilled').length, 1);
-  assert.equal((await state(game, 0)).task.canSteal, false);
-  await steal(1);
+  assert.equal(before.task.canSabotage, false, 'the board cannot');
+  assert.equal((await state(game, 3)).task.canSabotage, false, 'crew cannot');
+  assert.equal((await state(game, 0)).task.canSabotage, true);
+  await assert.rejects(sabotage(game, 3, 'time', night), /cannot/);
+  await assert.rejects(sabotage(game, 0, 'explode', night), /Invalid/);
+  const attempts = await Promise.allSettled([sabotage(game, 0, 'time', night), sabotage(game, 0, 'time', night)]);
+  assert.equal(attempts.filter((a) => a.status === 'fulfilled').length, 1);
+  assert.equal((await state(game, 0)).task.canSabotage, false);
+  await sabotage(game, 1, 'time', night);
   const after = await state(game);
-  assert.equal(after.task.secondsLost, 10);
-  assert.ok(after.task.endsIn <= before.task.endsIn - 10);
-  assert.deepEqual(after.players, before.players);
+  assert.deepEqual(after.task.sabotages, ['time', 'time']);
+  assert.ok(after.task.endsIn <= before.task.endsIn - 20);
+  assert.deepEqual(after.players, before.players, 'the players look the same, so nobody can see who did it');
+
   await toDay(game);
-  await assert.rejects(steal(0), /Too late/);
+  await assert.rejects(sabotage(game, 0, 'time', night), /Too late/);
   await startNight(game);
   await host(game, 'imposter_close_night');
-  assert.equal((await state(game)).task.secondsLost, 0);
-  await assert.rejects(steal(0), /Too late/);
-  await steal(0, night + 1);
-  await db.query("update imposter_games set task_ends_at = now() + interval '14 seconds' where code = $1", [game.code]);
-  await assert.rejects(steal(1, night + 1), /Too late/);
+  assert.deepEqual((await state(game)).task.sabotages, []);
+  await assert.rejects(sabotage(game, 0, 'time', night), /Too late/, 'a late tap from the last round does nothing');
+  await sabotage(game, 0, 'time', night + 1);
+  await db.query("update imposter_games set task_ends_at = now() + interval '19 seconds' where code = $1", [game.code]);
+  await assert.rejects(sabotage(game, 1, 'time', night + 1), /Too late/);
+});
+
+test('sabotage: a freeze stops every answer for a while', async () => {
+  const game = await nightGame();
+  const { night } = (await state(game)).task;
+  const task = await nextTask(game, 3);
+  await sabotage(game, 0, 'freeze', night);
+  const { frozenFor } = (await state(game)).task;
+  assert.ok(frozenFor > 5000 && frozenFor <= 8000);
+  await assert.rejects(answer(game, 3, task.id, 'x'), /Frozen/);
+  const own = await nextTask(game, 0);
+  await assert.rejects(answer(game, 0, own.id, 'x'), /Frozen/, 'the impostors wait too, so nobody stands out');
+  await assert.rejects(sabotage(game, 1, 'freeze', night), /frozen already/);
+  assert.equal((await state(game, 1)).task.canSabotage, true, 'a refused sabotage is not used up');
+  await db.query("update imposter_games set freeze_until = now() - interval '1 second' where code = $1", [game.code]);
+  assert.equal((await state(game)).task.frozenFor, 0);
+  assert.equal((await answer(game, 3, task.id, await rightAnswer(task.id))).correct, true);
+});
+
+test('sabotage: a drain takes points from the shield, but not a shield that is ready', async () => {
+  const game = await nightGame();
+  const { night } = (await state(game)).task;
+  await assert.rejects(sabotage(game, 0, 'drain', night), /no points/);
+  await db.query('update imposter_games set round_points = 5, pot = 5 where code = $1', [game.code]);
+  await sabotage(game, 0, 'drain', night);
+  const s = await state(game);
+  assert.equal(s.shield.points, 2);
+  assert.equal(s.pot.points, 5, 'the pot is not touched');
+  await db.query('update imposter_games set shield_ready = true where code = $1', [game.code]);
+  await assert.rejects(sabotage(game, 1, 'drain', night), /ready already/);
+});
+
+test('two players can share a phone with both names', async () => {
+  const game = await newGame(1);
+  await rpc('imposter_join_game', { p_code: game.code, p_name: 'Christoffer & Alexander', p_secret: secret() });
+  assert.ok((await state(game)).players.some((player) => player.name === 'Christoffer & Alexander'));
 });

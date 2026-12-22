@@ -1,11 +1,12 @@
 // Musikk og lydeffekter for lærerskjermen. Alt lages med Web Audio, så det trengs ingen lydfiler.
 // Nettlesere vil ikke spille lyd før brukeren har trykket på siden, så lyden starter ved første trykk.
 window.ImposterSound = (() => {
+  const { t } = window.ImposterI18n;
   const KEY = 'imposter-sound';
   const LEVELS = [
-    { icon: '🔇', volume: 0, label: 'Sound off' },
-    { icon: '🔈', volume: 0.35, label: 'Sound low' },
-    { icon: '🔊', volume: 0.8, label: 'Sound on' },
+    { icon: 'sound-off', volume: 0, label: t('Sound off') },
+    { icon: 'sound-low', volume: 0.35, label: t('Sound low') },
+    { icon: 'sound-on', volume: 0.8, label: t('Sound on') },
   ];
 
   let level = 2;
@@ -299,9 +300,9 @@ window.ImposterSound = (() => {
   // Kobler en knapp til lyden, og låser opp ved første trykk hvor som helst på siden.
   function setupButton(button) {
     const show = () => {
-      button.textContent = LEVELS[level].icon;
+      button.innerHTML = window.ImposterIcons.icon(LEVELS[level].icon);
       button.setAttribute('aria-label', LEVELS[level].label);
-      button.title = `${LEVELS[level].label}. Tap to change.`;
+      button.title = t('{label}. Tap to change.', { label: LEVELS[level].label });
     };
     show();
     button.hidden = false;

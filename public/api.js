@@ -1,5 +1,6 @@
 // Felles kode for elev- og vertssiden: snakker med Supabase.
 window.ImposterApi = (() => {
+  const { t } = window.ImposterI18n;
   const config = window.IMPOSTER_CONFIG || {};
   const isReady = Boolean(config.supabaseUrl && config.supabaseKey && window.supabase);
   const client = isReady
@@ -8,8 +9,8 @@ window.ImposterApi = (() => {
       })
     : null;
 
-  const NOT_SET_UP = 'The game is not set up yet. Please ask your teacher.';
-  const GENERIC_ERROR = 'Something went wrong. Please try again.';
+  const NOT_SET_UP = t('The game is not set up yet. Please ask your teacher.');
+  const GENERIC_ERROR = t('Something went wrong. Please try again.');
 
   // Bilder av spillerne kommer fra andre enheter, så vi godtar bare små JPEG-bilder i riktig format.
   const PHOTO_PATTERN = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
@@ -26,8 +27,11 @@ window.ImposterApi = (() => {
       throw new Error(GENERIC_ERROR);
     }
     if (result.error) {
-      const error = new Error(result.error.code === 'P0001' ? result.error.message : GENERIC_ERROR);
-      error.gone = /game not found/i.test(error.message);
+      const known = result.error.code === 'P0001';
+      const error = new Error(known ? t(result.error.message) : GENERIC_ERROR);
+      // Koden sjekker den engelske teksten, siden meldingen kan være oversatt.
+      error.key = known ? result.error.message : '';
+      error.gone = /game not found/i.test(error.key);
       throw error;
     }
     return result.data;
