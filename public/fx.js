@@ -165,6 +165,7 @@ window.ImposterFx = (() => {
   }
 
   // Korte beskjeder vises også med «reduser bevegelse», bare uten animasjon.
+  const BANNER_MS = 4000;
   function banner(text, name = '') {
     enqueue(() => {
       const el = document.createElement('div');
@@ -172,8 +173,34 @@ window.ImposterFx = (() => {
       el.setAttribute('role', 'status');
       el.innerHTML = `${name ? icon(name) : ''}<span>${esc(text)}</span>`;
       document.body.appendChild(el);
-      setTimeout(() => el.remove(), 2400);
-    }, 2400, true);
+      setTimeout(() => el.remove(), BANNER_MS);
+    }, BANNER_MS, true);
+  }
+
+  // Hintene fra fellespotten må rekke å bli lest høyt. De har egen kø og egen plass under de andre
+  // beskjedene, så de aldri forsinker natt, drap eller sabotasje. Et trykk lukker hintet.
+  const HINT_MS = 10000;
+  const hints = [];
+  function nextHint() {
+    const [text, name] = hints[0];
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'fx-banner fx-hint';
+    el.innerHTML = `${icon(name)}<span role="status">${esc(text)}</span>${icon('x')}`;
+    document.body.appendChild(el);
+    let timer = null;
+    const close = () => {
+      clearTimeout(timer);
+      el.remove();
+      hints.shift();
+      if (hints.length) nextHint();
+    };
+    timer = setTimeout(close, HINT_MS);
+    el.addEventListener('click', close);
+  }
+  function hint(text, name) {
+    hints.push([text, name]);
+    if (hints.length === 1) nextHint();
   }
 
   // Konfetti i lyse farger, eller færre og mørkere biter når impostorene vinner.
@@ -353,7 +380,7 @@ window.ImposterFx = (() => {
     ];
     levels.slice(0, level).forEach(([sound, name, text], index) => {
       if (index === 2 && !state.detectiveIds) return;
-      say(`level${index + 1}`, sound, name, text);
+      once(key(`level${index + 1}`), () => { sfx(sound); hint(text(), name); });
     });
 
     // Skjoldet og sabotasjene i oppgaverunden. Alle får vite hva som skjedde, aldri hvem som gjorde det.
