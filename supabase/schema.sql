@@ -1993,11 +1993,12 @@ as $$
     ceil(5.0 * p_players)::integer,
     ceil(7.0 * p_players)::integer,
     ceil(9.0 * p_players)::integer,
-    ceil(12.0 * p_players)::integer
+    -- The detective is meant to be very hard to reach: a player gives 4 points in a round at most.
+    ceil(16.0 * p_players)::integer
   ];
 $$;
 
--- What each level of the pot gives: 1 clue, 2 extra time, 3 detective, 4 revive, 5 vote reveal, 6 double vote.
+-- What each level of the pot gives: 1 clue, 2 extra time, 3 revive, 4 vote reveal, 5 double vote, 6 detective.
 create or replace function imposter_unlock_level(p_code text, p_level integer)
 returns void
 language plpgsql
@@ -2025,6 +2026,11 @@ begin
     end if;
   -- Level 2 (extra time) needs nothing here: imposter_close_night_internal reads pot_level.
   elsif p_level = 3 then
+    update imposter_games set revive_charges = revive_charges + 1 where code = p_code;
+    perform imposter_try_revive(p_code);
+  elsif p_level = 5 then
+    update imposter_games set double_vote_ready = true where code = p_code;
+  elsif p_level = 6 then
     -- Detective: a group of about 20 percent of the players, with at least one impostor in it.
     select count(*), count(*) filter (where not eliminated) into v_total, v_alive
       from imposter_players where game_code = p_code;
@@ -2044,11 +2050,6 @@ begin
       ) others;
       update imposter_games set detective_ids = v_group || v_impostor where code = p_code;
     end if;
-  elsif p_level = 4 then
-    update imposter_games set revive_charges = revive_charges + 1 where code = p_code;
-    perform imposter_try_revive(p_code);
-  elsif p_level = 6 then
-    update imposter_games set double_vote_ready = true where code = p_code;
   end if;
 end;
 $$;
@@ -2583,8 +2584,8 @@ begin
     select mission, card into v_mission, v_card from imposter_players where id = v_me;
   end if;
 
-  -- Vote reveal (level 5): who voted for whom in the round that just ended.
-  if v_game.pot_level >= 5 and v_game.phase in ('result', 'over') and v_game.result is not null then
+  -- Vote reveal (level 4): who voted for whom in the round that just ended.
+  if v_game.pot_level >= 4 and v_game.phase in ('result', 'over') and v_game.result is not null then
     select coalesce(jsonb_agg(jsonb_build_object('voterId', voter_id, 'targetId', target_id)), '[]'::jsonb)
       into v_vote_list from imposter_votes where game_code = v_game.code and round = v_game.round;
   end if;

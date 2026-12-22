@@ -22,6 +22,7 @@ Oppgavene er for 5. til 8. trinn. Læreren velger mellom engelsk, gåter og matt
 - [Kort fortalt](#kort-fortalt)
 - [Kom i gang](#kom-i-gang)
 - [Slik går en runde](#slik-går-en-runde)
+- [Langspill](#langspill)
 - [Skjold, pott og sabotasje](#skjold-pott-og-sabotasje)
 - [For de som er ute](#for-de-som-er-ute)
 - [Lærerens valg](#lærerens-valg)
@@ -35,7 +36,7 @@ Oppgavene er for 5. til 8. trinn. Læreren velger mellom engelsk, gåter og matt
 | | |
 |---|---|
 | **Hvem** | 6–40 lag, 5.–8. trinn. Et lag er én elev, eller to som deler mobil. |
-| **Tid** | Fra 20 minutter. En runde tar 4–6 minutter, og et helt spill med stor klasse kan ta mer enn én time. |
+| **Tid** | Hurtigspill: fra 20 minutter. En runde tar 4–6 minutter. Langspill: fra 60 minutter til en hel dag. |
 | **Utstyr** | En skjerm for læreren, en storskjerm for `/board`, og én mobil per lag. |
 | **Språk** | Norsk er standard. Knappen **English** øverst bytter. Gåter og matte følger språket. Engelskoppgavene er alltid på engelsk. På engelsk heter rollene *impostor* og *crew*. |
 | **Mål** | De lojale stemmer ut alle forræderne. Forræderne vinner når de er like mange som de lojale. |
@@ -44,7 +45,7 @@ Oppgavene er for 5. til 8. trinn. Læreren velger mellom engelsk, gåter og matt
 
 ## Kom i gang
 
-1. Åpne `/host` på din egen maskin, velg **Én og én** eller **I par**, og trykk **Lag nytt spill**.
+1. Åpne `/host` på din egen maskin, velg **Hurtigspill** eller **Langspill** og **Én og én** eller **I par**, og trykk **Lag nytt spill**.
 2. Åpne `/board` på storskjermen og skriv koden. **Ikke vis `/host` på storskjermen: den viser hvem som er forræder.**
 3. Elevene skanner QR-koden og skriver navnet. Har du valgt **I par**, skriver de to navn. Et par har én rolle og én stemme. Ved oddetall velger den siste **Bare meg**.
 4. Velg nivå (5, 6, 7, 8 eller blandet), slå oppgavetypene av eller på (engelsk, gåter, matte), og trykk **Start spillet**. Mellom rundene kan du endre det under **Flere valg**.
@@ -60,7 +61,7 @@ Oppgavene er for 5. til 8. trinn. Læreren velger mellom engelsk, gåter og matt
 | **Natt** | Forræderne velger i skjul. Mer enn halvparten må velge samme spiller. | de er enige, eller tiden er ute |
 | **Oppgave** | Alle løser korte oppgaver av samme type (75 s). Gåter og matte på 7., 8. og blandet nivå får 30 s mer, og Ekstra tid gir 15 s mer. | tiden er ute |
 | **Snakk og stem** | Elevene bruker en setning fra tavla og stemmer (90 s). | alle har stemt, eller tiden er ute |
-| **Resultat** | Flest stemmer er ute. Likt gir omstemning. Likt igjen: ingen er ute. | læreren trykker |
+| **Resultat** | Flest stemmer er ute, og alle får se rollen. Likt gir omstemning. Likt igjen: ingen er ute. | læreren trykker |
 
 <p>
   <img src="public/manual/tavle-natt.webp" alt="Natten på tavla" width="49%">
@@ -73,14 +74,32 @@ Er bare én forræder og én lojal igjen, avgjør en duell i stein, saks, papir.
 
 ---
 
+## Langspill
+
+Som i TV-serien Forræder. Hele klassen gjør ett praktisk oppdrag i hver runde, og læreren godkjenner det eller ikke.
+
+| Steg | Hva skjer | Slutter når |
+|---|---|---|
+| **Natt** | Forræderne velger i skjul. Natten varer tiden ut, så lengden røper ingenting. | tiden er ute, eller læreren trykker |
+| **Oppdrag** | Læreren skriver et oppdrag, henter et lagret eller velger blant 24 forslag. Kan byttes med oppgaver på mobilen. | læreren trykker |
+| **Vurdering** | Godkjent gir 2 poeng per lag som er med. Læreren kan gi skjoldet til én i hemmelighet. | læreren trykker |
+| **Rundebord og avstemning** | Klassen diskuterer uten klokke og stemmer så ut én. Rollen vises. | alle har stemt, eller tiden er ute |
+
+- **Fristelse:** For hver forræder som er stemt ut, kan resten friste én lojal i stedet for å drepe, så lenge det er minst tre flere lojale enn forrædere. Eleven svarer under **Hemmelig beskjed**.
+- **Finale:** Læreren starter den. Alle som er igjen, må ville avslutte, ellers stemmes én til ut. Er det en forræder igjen til slutt, vinner forræderne.
+- Spillet sier ikke fra når alle forræderne er ute. Det slutter av seg selv når forræderne er like mange som de lojale, eller når to er igjen. Ingen duell.
+- Egne oppdrag lagres i nettleseren og kan lagres til fil.
+
+---
+
 ## Skjold, pott og sabotasje
 
 **Skjoldet** må tjenes hver runde: 2,5 riktige svar per lag som er med, og 1 per lag som er ute. I gåter og matte på 7., 8. og blandet nivå er det 2 per lag. Er skjoldet tjent, stemmer alle på hvem det skal beskytte, før den vanlige avstemningen. Den som får flest stemmer og fortsatt er med, er trygg neste natt. Bare den som har skjoldet, får vite det (hold inne rolleknappen). Velger forræderne noen andre, blir drapet som vanlig.
 
 **Mistankerunden** kommer etter oppgavene i runde 4, 8, 12 og så videre. Alle velger hvem de mistenker. Når alle har svart, eller etter 60 sekunder, viser tavla hvem som tror hva. Ingen blir stemt ut, og tavla sier ikke hvem som har rett. Læreren starter den vanlige avstemningen etterpå.
 
-**Fellespotten** varer hele spillet. Hvert lag kan gi 4 poeng per runde. Grensene er 1,5, 3, 5, 7, 9 og 12 poeng per lag:
-Spor, Ekstra tid, Detektiv, Gjenoppliving, Åpne stemmer og Dobbel stemme.
+**Fellespotten** varer hele spillet. Hvert lag kan gi 4 poeng per runde. Grensene er 1,5, 3, 5, 7, 9 og 16 poeng per lag:
+Spor, Ekstra tid, Gjenoppliving, Åpne stemmer, Dobbel stemme og Detektiv. Detektiven merker noen mistenkte, og er med vilje svært vanskelig å nå.
 
 **Sabotasje:** I oppgaverunden kan hver forræder trykke **Hemmelig** og velge én av tre, fram til 20 sekunder før slutt. Det er høyst to sabotasjer per runde til sammen. Tavla viser hva som skjedde, aldri hvem.
 
@@ -98,7 +117,7 @@ Svar fra forrædere teller aldri. Fasiten sendes ikke til nettleseren før eleve
 
 ## For de som er ute
 
-De to første lojale som går ut, kan kjempe seg tilbake med 20 riktige svar. Andre lojale tjener poeng til laget. Alle som er ute, kan gjette hvem som er forræder, spille i arkaden eller øve på gloser.
+De to første lojale som går ut, kan kjempe seg tilbake med 20 riktige svar (40 i langspill). Andre lojale tjener poeng til laget. Alle som er ute, kan gjette hvem som er forræder, spille i arkaden eller øve på gloser.
 
 ---
 
@@ -106,7 +125,9 @@ De to første lojale som går ut, kan kjempe seg tilbake med 20 riktige svar. An
 
 Du har én blå hovedknapp om gangen. Under **Flere valg** ligger: lengde på natten, avslutt natten, hopp til avstemningen, lukk avstemningen, marker at noen er drept, hent noen tilbake og avslutt spillet.
 
-Krøller en enhet seg, kan du fjerne eleven med krysset ved navnet, også midt i en runde. Ingen venter på en som er fjernet, og rollen blir ikke avslørt. Tar du ut den siste forræderen, vinner de lojale.
+Krøller en enhet seg, kan du fjerne eleven med krysset ved navnet, også midt i en runde. Ingen venter på en som er fjernet, og rollen blir ikke avslørt. Tar du ut den siste forræderen, vinner de lojale (ikke i langspill, der spillet går videre).
+
+Er en mobil tom for strøm, trykker du **Bytt enhet** ved navnet. Eleven kan da bli med på en annen enhet med samme navn innen 5 minutter og beholde rollen.
 
 Rollene er skjult på lærersiden. Trykk **Vis roller** for å se dem. De skjules igjen når neste del av runden starter.
 
@@ -131,6 +152,7 @@ Opplegg for timen og hjelp når noe stopper, står i [spillmanualen](https://imp
 - **Live-oppdatering** går via Supabase Realtime, og sidene sjekker i tillegg hvert 3. sekund. Spillet fungerer derfor også om Realtime skulle være av.
 - **Utseendet:** `styles.css` har farger, skrift og oppsett, `show.css` har effekter, duell og arkade, og `board.css` har tavla. Systemskrift, ellers Inter. Ikonene ligger i `icons.js`.
 - **Språk:** `i18n.js`. Den engelske teksten er nøkkelen. `npm test` feiler hvis en tekst mangler norsk.
+- **Langspillet:** `quest-panel.js` er lærerens oppdragspanel, og `quests.js` har forslagene. Begge lastes bare på lærersiden.
 - **Arkaden** for de som er ute ligger i `arcade.js` og kjører bare i nettleseren.
 - **Duellen** (én mot én) avgjøres i databasen (`imposter_duel_move`), så ingen kan se den andres trekk eller jukse med poengene.
 - Tabeller og funksjoner heter `imposter_…`, så de kan ligge i et Supabase-prosjekt som brukes til andre ting.

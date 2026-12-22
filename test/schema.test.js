@@ -950,7 +950,7 @@ test('one player can add at most 4 points in a round', async () => {
 
 test('the goals grow with the number of players', async () => {
   const game = await nightGame(10, [0, 1]);
-  assert.deepEqual((await state(game)).pot.goals, [15, 30, 50, 70, 90, 120]);
+  assert.deepEqual((await state(game)).pot.goals, [15, 30, 50, 70, 90, 160]);
 });
 
 test('level 1 shows one crew member who is in to everyone, as a clue', async () => {
@@ -1505,14 +1505,14 @@ const useCard = (game, player) =>
   rpc('imposter_use_card', { p_code: game.code, p_secret: game.players[player].secret });
 const goalsOf = async (game) => (await state(game)).pot.goals;
 
-test('level 3, the detective, shows a group with at least one impostor in it', async () => {
+test('the last level, the detective, shows a group with at least one impostor in it', async () => {
   const game = await nightGame(10, [0, 1]);
   const goals = await goalsOf(game);
-  await setPot(game, goals[2] - 1, 2);
+  await setPot(game, goals[5] - 1, 5);
   assert.equal((await state(game)).detectiveIds, null);
   await solve(game, 5);
   const s = await state(game);
-  assert.equal(s.pot.level, 3);
+  assert.equal(s.pot.level, 6);
   assert.equal(s.detectiveIds.length, 3, '20 percent of 10 is 2, but never fewer than 3');
   const ids = s.detectiveIds;
   assert.ok(ids.includes(game.players[0].id) || ids.includes(game.players[1].id), 'an impostor is in the group');
@@ -1520,16 +1520,16 @@ test('level 3, the detective, shows a group with at least one impostor in it', a
   assert.deepEqual((await state(game, 3)).detectiveIds, ids, 'everyone sees the group');
 });
 
-test('level 4, the revive, brings back the crew member who went out last', async () => {
+test('level 3, the revive, brings back the crew member who went out last', async () => {
   const game = await readyGame(10, [0, 1]);
   await killIdx(game, 4);
   await startNight(game);
   await host(game, 'imposter_close_night');
   const goals = await goalsOf(game);
-  await setPot(game, goals[3] - 1, 3);
+  await setPot(game, goals[2] - 1, 2);
   await solve(game, 5);
   const s = await state(game);
-  assert.equal(s.pot.level, 4);
+  assert.equal(s.pot.level, 3);
   assert.equal(who(game, s, 4).eliminated, false, 'the player is back');
   assert.equal(s.pot.revive, 0, 'the revive is used');
   assert.equal(s.killedIds, null);
@@ -1538,7 +1538,7 @@ test('level 4, the revive, brings back the crew member who went out last', async
 test('a revive that nobody can use waits, and saves the next crew member who goes out', async () => {
   const game = await nightGame(10, [0, 1]);
   const goals = await goalsOf(game);
-  await setPot(game, goals[3] - 1, 3);
+  await setPot(game, goals[2] - 1, 2);
   await solve(game, 5);
   assert.equal((await state(game)).pot.revive, 1, 'nobody is out, so it waits');
 
@@ -1560,23 +1560,23 @@ test('the revive never brings back an impostor', async () => {
   assert.equal(s.pot.revive, 1, 'the revive is still waiting for a crew member');
 });
 
-test('level 5 shows who voted for whom, and level 6 doubles the crew votes once', async () => {
+test('level 4 shows who voted for whom, and level 5 doubles the crew votes once', async () => {
   const game = await readyGame(6, [0, 1]);
   const goals = await goalsOf(game);
-  // Without level 5 nobody sees the votes
+  // Without level 4 nobody sees the votes
   await host(game, 'imposter_start_vote');
   await castAll(game, [[0, 3], [1, 3], [2, 3], [3, 4], [4, 3], [5, 3]]);
   let s = await state(game);
   assert.equal(who(game, s, 3).eliminated, true);
-  assert.equal(s.votes, null, 'no reveal before level 5');
+  assert.equal(s.votes, null, 'no reveal before level 4');
 
-  // Level 6 arms the double vote
+  // Level 5 arms the double vote
   await startNight(game);
-  await setPot(game, goals[5] - 1, 5);
+  await setPot(game, goals[4] - 1, 4);
   await solve(game, 4).catch(() => {});
   s = await state(game);
-  if (s.pot.level < 6) {
-    await db.query('update imposter_games set double_vote_ready = true, pot_level = 6 where code = $1', [game.code]);
+  if (s.pot.level < 5) {
+    await db.query('update imposter_games set double_vote_ready = true, pot_level = 5 where code = $1', [game.code]);
   }
   assert.equal((await state(game)).pot.doubleVote, true);
   await host(game, 'imposter_close_night');

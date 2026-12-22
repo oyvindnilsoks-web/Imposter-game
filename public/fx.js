@@ -309,8 +309,8 @@ window.ImposterFx = (() => {
 
   // Fellespotten: en stolpe med seks nivåer. Brukes av elev-, lærer- og tavlesiden.
   const LEVELS = [
-    ['search', t('Clue')], ['clock', t('Extra time')], ['detective', t('Detective')],
-    ['heart', t('Revive')], ['vote', t('Vote reveal')], ['scale', t('Double vote')],
+    ['search', t('Clue')], ['clock', t('Extra time')], ['heart', t('Revive')],
+    ['vote', t('Vote reveal')], ['scale', t('Double vote')], ['detective', t('Detective')],
   ];
   function potHtml(pot) {
     if (!pot) return '';
@@ -383,13 +383,13 @@ window.ImposterFx = (() => {
     const levels = [
       ['clue', 'search', () => { const name = nameOf((state.clueIds || [])[0]); return name ? t('Clue! {name} is crew.', { name }) : t('Clue unlocked'); }],
       ['level', 'clock', () => (state.mode === 'long' ? t('Extra time! One more minute for every mission.') : t('Extra time! 15 more seconds in every task round.'))],
-      ['level', 'detective', () => t(state.mode === 'long' ? 'Detective! Look closer at: {names}.' : 'Detective! At least one impostor is among: {names}.', { names: list((state.detectiveIds || []).map(nameOf).filter(Boolean)) })],
       ['level', 'heart', () => t('Revive ready. The next crew member who goes out comes back.')],
       ['level', 'vote', () => t('Vote reveal! Now you can see who voted for whom.')],
       ['level', 'scale', () => t('Double vote ready. Crew votes count twice in the next vote.')],
+      ['level', 'detective', () => t(state.mode === 'long' ? 'Detective! Look closer at: {names}.' : 'Detective! At least one impostor is among: {names}.', { names: list((state.detectiveIds || []).map(nameOf).filter(Boolean)) })],
     ];
     levels.slice(0, level).forEach(([sound, name, text], index) => {
-      if (index === 2 && !state.detectiveIds) return;
+      if (index === 5 && !state.detectiveIds) return;
       once(key(`level${index + 1}`), () => { sfx(sound); hint(text(), name); });
     });
 
