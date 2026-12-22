@@ -45,7 +45,7 @@ Oppgavene er for 5. til 8. trinn. Læreren velger mellom engelsk, gåter og matt
 1. Åpne `/host` på din egen maskin, velg **Én og én** eller **I par**, og trykk **Lag nytt spill**.
 2. Åpne `/board` på storskjermen og skriv koden. **Ikke vis `/host` på storskjermen: den viser hvem som er forræder.**
 3. Elevene skanner QR-koden og skriver navnet. Har du valgt **I par**, skriver de to navn. Et par har én rolle og én stemme. Ved oddetall velger den siste **Bare meg**.
-4. Velg nivå (5, 6, 7, 8 eller blandet), slå oppgavetypene av eller på (engelsk, gåter, matte), og trykk **Start spillet**.
+4. Velg nivå (5, 6, 7, 8 eller blandet), slå oppgavetypene av eller på (engelsk, gåter, matte), og trykk **Start spillet**. Mellom rundene kan du endre det under **Flere valg**.
 5. Velg forrædere: 1 for 6–9 lag, 2 for 10–15, 3 for 16–22, 4 for flere.
 6. Elevene holder inne knappen for å se rollen sin. Trykk **Start runde 1**.
 

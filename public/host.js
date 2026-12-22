@@ -303,7 +303,11 @@
     $('vote-btn').textContent = runoff ? t('Vote again, tied players only') : t('Start vote');
     $('night-btn').textContent = t('Start round {n}', { n: fx.roundNo(state) + 1 });
     $('night-btn').disabled = !nightReady;
-    $('grade-pick').hidden = phase !== 'lobby' && phase !== 'ready';
+    // Mellom rundene ligger nivå og oppgavetyper under «Flere valg», så hovedknappen står alene.
+    $('grade-pick').hidden = !['lobby', 'ready', 'result'].includes(phase);
+    if (phase === 'result') {
+      if (!$('more-box').contains($('grade-pick'))) $('more-box').querySelector('summary').after($('grade-pick'));
+    } else if ($('more-box').contains($('grade-pick'))) $('start-btn').before($('grade-pick'));
     // Mangler «categories», er databasen eldre enn oppgavetypene og nivå 6 og 8.
     const categories = state.categories;
     for (const chip of $('grade-pick').querySelectorAll('[data-grade]')) {
