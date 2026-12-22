@@ -438,7 +438,8 @@ button.secret-row:disabled { color: var(--muted); cursor: not-allowed; }
 .board-link b { display: block; font-weight: 600; }
 .board-link small { display: block; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
 
-button.board-link { width: 100%; font: inherit; text-align: left; border: 0; cursor: pointer; }
+.btn[data-video] .icon { margin-right: 8px; vertical-align: -0.2em; }
+button.board-link { width: 100%; margin-bottom: 20px; font: inherit; text-align: left; border: 0; cursor: pointer; }
 
 /* Regelvideoen fyller skjermen */
 .video-box { width: 100vw; height: 100dvh; max-width: none; max-height: none; padding: 0; color: #fff; background: #000; border: 0; }

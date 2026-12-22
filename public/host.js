@@ -233,6 +233,7 @@
     // Tavlevisning: læreren kan styre fra mobil eller PC og vise spillet på prosjektoren uten knappene.
     const boardUrl = `${location.origin}/board?code=${info.code}&lang=${window.ImposterI18n.lang}`;
     $('board-link').hidden = phase === 'ended';
+    $('video-link').hidden = phase !== 'lobby' && phase !== 'ready';
     $('board-link').href = boardUrl;
     $('board-url').textContent = `${location.host}/board?code=${info.code}`;
 
