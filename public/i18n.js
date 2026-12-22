@@ -455,6 +455,7 @@ window.ImposterI18n = (() => {
     'There is no open vote.': 'Det er ingen åpen avstemning.',
     'There is no shield to break.': 'Det er ikke noe skjold å knuse.',
     'Too late!': 'For sent!',
+    'Two sabotages are used in this round.': 'To sabotasjer er brukt i denne runden.',
     'You are not in this game.': 'Du er ikke med i dette spillet.',
     'You are not in this vote.': 'Du er ikke med i denne avstemningen.',
     'You can bring someone back between rounds.': 'Du kan hente noen tilbake mellom rundene.',

@@ -1077,7 +1077,8 @@
     const lead = impostor ? teamText(secretFor.mates) : t('Solve tasks to charge the shield and fill the team pot.');
     const note = !impostor ? t('Watch out. The impostors can do this:')
       : ready ? t('Pick one sabotage. Nobody sees that it was you.')
-        : t('You have used your sabotage, or there is too little time left.');
+        : state.task && (state.task.sabotages || []).length >= 2 ? t('Two sabotages are used in this round.')
+          : t('You have used your sabotage, or there is too little time left.');
     const rows = SABOTAGES.map(([kind, name, title, text]) => {
       const inner = `${icon(name)}<span><b>${title}</b><small>${text}</small></span>`;
       return impostor

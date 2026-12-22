@@ -1483,6 +1483,11 @@ begin
      or g.task_ends_at is null or g.task_ends_at < clock_timestamp() + interval '20 seconds' then
     raise exception 'Too late!';
   end if;
+  -- At most two in a round, however many impostors there are, so a big class can still earn the shield.
+  -- The row is locked above, so two taps at once cannot both be the second one.
+  if cardinality(g.sabotages) >= 2 then
+    raise exception 'Two sabotages are used in this round.';
+  end if;
   if p_kind = 'freeze' and g.freeze_until > clock_timestamp() then
     raise exception 'The tasks are frozen already.';
   end if;
@@ -1911,6 +1916,7 @@ begin
       'sabotages', to_jsonb(v_game.sabotages),
       'frozenFor', greatest(0, ceil(extract(epoch from (v_game.freeze_until - clock_timestamp())) * 1000))::integer,
       'canSabotage', exists (select 1 from imposter_players where id = v_me and is_impostor and not eliminated and not sabotaged)
+        and cardinality(v_game.sabotages) < 2
         and v_game.task_ends_at >= now() + interval '20 seconds',
       'kind', v_game.task_kind
     ) else null end,

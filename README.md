@@ -78,7 +78,7 @@ Er bare én impostor og én crew igjen, avgjør en duell i stein, saks, papir. F
 **Fellespotten** varer hele spillet. Hvert lag kan gi 4 poeng per runde. Grensene er 1,5, 3, 5, 7, 9 og 12 poeng per lag:
 Spor, Ekstra tid, Detektiv, Gjenoppliving, Åpne stemmer og Dobbel stemme.
 
-**Sabotasje:** I oppgaverunden kan hver impostor trykke **Hemmelig** og velge én av tre, fram til 20 sekunder før slutt. Tavla viser hva som skjedde, aldri hvem.
+**Sabotasje:** I oppgaverunden kan hver impostor trykke **Hemmelig** og velge én av tre, fram til 20 sekunder før slutt. Det er høyst to sabotasjer per runde til sammen. Tavla viser hva som skjedde, aldri hvem.
 
 | Sabotasje | Virkning |
 |---|---|
