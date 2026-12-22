@@ -11,6 +11,11 @@
   status = 200
 
 [[redirects]]
+  from = "/manual"
+  to = "/manual.html"
+  status = 200
+
+[[redirects]]
   from = "/board"
   to = "/board.html"
   status = 200

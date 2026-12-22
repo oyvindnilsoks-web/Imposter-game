@@ -5,19 +5,20 @@
 (() => {
   const RECENT_KEY = 'imposter-board';
   const CODE_PATTERN = /^[A-HJ-NP-Z2-9]{4}$/;
-  const STARTERS = [
-    'I think it’s … because …',
-    'I don’t think it’s … because …',
-    'Where were you last night?',
-    'I agree with … / I disagree with …',
-    'It can’t be …, because …',
-    'Why did you vote for …?',
-  ];
+  // Keep one sentence on screen long enough for both partners to speak.
+  function starter(grade, round) {
+    const prompts = grade === 7
+      ? ['I think it’s … because …', 'I agree with … because …', 'I trust … because …']
+      : ['I think it’s …', 'I trust …', 'I agree with …'];
+    return prompts[(round - 1) % prompts.length];
+  }
 
   const api = window.ImposterApi;
   const fx = window.ImposterFx;
   const snd = window.ImposterSound;
   const stage = window.ImposterStage;
+  const { t, list } = window.ImposterI18n;
+  const { icon } = window.ImposterIcons;
   const $ = (id) => document.getElementById(id);
 
   let code = null;
@@ -32,10 +33,8 @@
   let lastPhase = null;
   let lastCount = 0;
   let lastVotes = 0;
-  let lastPot = null;
-  let lastOut = null;
+  let memory = {}; // det effektene trenger å huske fra forrige tilstand
   let effectsReady = false;
-  let starterIndex = 0;
   const played = new Set();
   const seen = new Set();
 
@@ -53,7 +52,7 @@
     const qr = window.qrcode(0, 'M');
     qr.addData(url);
     qr.make();
-    return qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true }).replace('fill="black"', 'fill="#3A211B"');
+    return qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true }).replace('fill="black"', 'fill="#1d1d1f"');
   }
 
   // Sist viste koder, så læreren kan trykke seg tilbake til et spill.
@@ -75,14 +74,14 @@
     state = null;
     lastKey = '';
     stageKey = '';
-    document.body.className = 'board-page day';
+    document.body.className = 'board-page';
     $('board').hidden = true;
     $('enter').hidden = false;
     $('offline').hidden = true;
     $('enter-error').textContent = error || (api.isReady ? '' : api.NOT_SET_UP);
     const codes = recent();
     $('recent').hidden = !codes.length;
-    $('recent').innerHTML = codes.length ? `<span>Recent:</span>${codes.map((c) => `<a href="?code=${c}" data-code="${c}">${c}</a>`).join('')}` : '';
+    $('recent').innerHTML = codes.length ? `<span>${t('Recent')}</span>${codes.map((c) => `<a href="?code=${c}" data-code="${c}">${c}</a>`).join('')}` : '';
     history.replaceState(null, '', location.pathname);
     $('enter-code').focus();
   }
@@ -96,7 +95,7 @@
     snd.unlock();
     const next = cleanCode($('enter-code').value);
     if (!CODE_PATTERN.test(next)) {
-      $('enter-error').textContent = 'The code has 4 letters or numbers, like K7PM.';
+      $('enter-error').textContent = t('The code has 4 letters or numbers, like K7PM.');
       return;
     }
     open(next);
@@ -144,7 +143,7 @@
         }
         if (next.task) {
           taskEnd = Date.now() + next.task.endsIn * 1000;
-          next = { ...next, task: { kind: next.task.kind } };
+          next = { ...next, task: { kind: next.task.kind, night: next.task.night, sabotages: next.task.sabotages } };
         }
         if (next.voteEndsIn != null) {
           taskEnd = Date.now() + next.voteEndsIn * 1000;
@@ -165,7 +164,7 @@
       onGone() {
         forget(code);
         $('enter-btn').disabled = false;
-        showEnter(first ? `We could not find a game with the code ${code}.` : 'This game is gone. Type the code of a new game.');
+        showEnter(first ? t('We could not find a game with the code {code}.', { code }) : t('This game is gone. Type the code of a new game.'));
       },
     });
 
@@ -176,7 +175,7 @@
       if (!watcher || code !== next) return clearInterval(open.check);
       if (first && Date.now() - startedAt > 8000) {
         $('enter-btn').disabled = false;
-        $('enter-error').textContent = 'No answer yet. Check the code and the internet connection.';
+        $('enter-error').textContent = t('No answer yet. Check the code and the internet connection.');
       }
     }, 1000);
   }
@@ -188,79 +187,13 @@
     if (effectsReady) play();
   }
 
-  function playEffects(killed, byId) {
-    const { phase, result } = state;
-    for (const player of killed) {
-      once(`kill-${player.id}`, () => {
-        if (stage) stage.play('kill', { id: player.id });
-        snd.sfx('kill');
-        fx.kill({ avatar: avatarHtml(player), title: `${player.name} was killed` });
-      });
-    }
-    if ((phase === 'result' || phase === 'duel' || phase === 'over') && result) {
-      once(`result-${result.round}`, () => {
-        const out = result.eliminatedId ? byId.get(result.eliminatedId) : null;
-        const tied = state.players.filter((player) => (result.runoffIds || []).includes(player.id) && !player.eliminated);
-        fx.suspense({ sound: () => snd.sfx('drumroll') });
-        fx.then(() => snd.sfx(out ? 'out' : 'tie'));
-        if (out) fx.reveal({ avatars: [avatarHtml(out)], title: `${out.name} is out!`, text: `Got the most votes (${result.counts[out.id]})` });
-        else if (tied.length >= 2) fx.reveal({ avatars: tied.map((player) => avatarHtml(player)), title: 'Tie!', text: 'A runoff vote is next' });
-        else fx.reveal({ avatars: ['🤝'], title: 'Tie', text: 'Nobody was voted out' });
-      });
-    }
-    const pot = state.pot;
-    const names = (ids) => (ids || []).map((id) => (byId.get(id) || {}).name).filter(Boolean).join(', ');
-    const LEVEL_TEXT = {
-      1: () => { const clue = byId.get((state.clueIds || [])[0]); return clue ? `🔎 Clue! ${clue.name} is crew.` : '🔎 Clue unlocked'; },
-      2: () => '🛡️ Shield ready. The next kill will fail.',
-      3: () => `🕵️ Detective! At least one impostor is among: ${names(state.detectiveIds)}.`,
-      4: () => '💚 Revive ready. The next crew member who goes out comes back.',
-      5: () => '🗳️ Vote reveal! Now you can see who voted for whom.',
-      6: () => '⚖️ Double vote ready. Crew votes count twice in the next vote.',
-    };
-    for (let level = 1; pot && level <= pot.level && level <= 6; level++) {
-      if (level === 3 && !state.detectiveIds) continue;
-      once(`level${level}`, () => { snd.sfx(level === 1 ? 'clue' : 'level'); fx.banner(LEVEL_TEXT[level]()); });
-    }
-    if (effectsReady && lastPot && pot) {
-      if (lastPot.shield && !pot.shield && !(state.nightResult && state.nightResult.shielded)) { snd.sfx('kill'); fx.banner('💥 The shield was broken!'); }
-      if (pot.points < lastPot.points) fx.banner('🕳️ Someone stole points from the pot!');
-    }
-    lastPot = pot ? { shield: pot.shield, points: pot.points } : null;
-    if (phase === 'voting' && state.doubleRound) once(`double-${state.round}`, () => { snd.sfx('vote'); fx.banner('⚖️ Double vote! Crew votes count twice.'); });
-    if (['ready', 'task', 'result'].includes(phase) && state.nightResult && state.nightResult.shielded) {
-      once(`shield-${state.nightResult.night}`, () => snd.sfx('shield') || fx.banner('🛡️ The shield saved someone!'));
-    }
-    if (phase === 'night') once(`night-${state.night.no}`, () => snd.sfx('night') || fx.banner('🌙 Night falls'));
-    if (['ready', 'task', 'result'].includes(phase) && state.nightResult && !state.nightResult.killedId && !state.nightResult.shielded) {
-      once(`morning-${state.nightResult.night}`, () => snd.sfx('morning') || fx.banner('☀️ Morning. Nobody was killed.'));
-    }
-    if (phase === 'task' && state.nightResult && state.nightResult.killedId) {
-      const gone = state.players.find((player) => player.id === state.nightResult.killedId);
-      once(`killed-${state.nightResult.night}`, () => snd.sfx('kill') || fx.banner(`💀 ${gone ? gone.name : 'Someone'} was killed in the night.`));
-    }
-    fx.duelEffects({ state, once, keyPrefix: '', avatarHtml, sound: (name) => snd.sfx(name) });
-    if (phase === 'over') once('over', () => {
-      const crew = state.winner === 'crew';
-      fx.then(() => snd.sfx(crew ? 'fanfare' : 'lose'));
-      fx.confetti({ dark: !crew });
-      fx.winner({ crew, title: crew ? 'The crew wins!' : 'The impostors win!', text: crew ? 'All the impostors are out.' : 'The impostors fooled everyone!' });
-    });
-  }
-
   // ---------------------------------------------------------------- Scenene
-  const nameList = (players) => {
-    const names = players.map((player) => player.name);
-    return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0] || '';
-  };
-
   function killNote(killed) {
-    if (!['ready', 'task', 'voting', 'result'].includes(state.phase)) return '';
-    const quiet = Boolean(state.nightResult && !state.nightResult.killedId);
-    const quietText = state.nightResult && state.nightResult.shielded ? '🛡️ The shield saved someone last night.' : '☀️ Nobody was killed last night.';
-    if (killed.length) return `<div class="b-note">💀 ${esc(nameList(killed))} ${killed.length > 1 ? 'were' : 'was'} killed.${quiet ? ` ${quietText}` : ''}</div>`;
-    return quiet ? `<div class="b-note">${quietText}</div>` : '';
+    const text = ['ready', 'task', 'voting', 'result'].includes(state.phase) ? fx.nightNote(state, killed) : '';
+    return text ? `<div class="b-note${killed.length ? '' : ' calm'}">${esc(text)}</div>` : '';
   }
+
+  const face = (player) => `<div class="b-face"><div class="avatar">${avatarHtml(player)}</div>${esc(player.name)}</div>`;
 
   function ring(count, total) {
     const r = 54;
@@ -268,54 +201,53 @@
     const part = total ? Math.min(1, count / total) : 0;
     return `<div class="b-ring">
       <svg viewBox="0 0 120 120" aria-hidden="true"><circle class="track" cx="60" cy="60" r="${r}"/><circle class="fill" id="ring-fill" cx="60" cy="60" r="${r}" stroke-dasharray="${length}" stroke-dashoffset="${length * (1 - part)}"/></svg>
-      <div class="b-ring-text"><b id="ring-count">${count}</b><span id="ring-total">of ${total} have voted</span></div>
+      <div class="b-ring-text"><b id="ring-count">${count}</b><span id="ring-total">${t('of {total} have voted', { total })}</span></div>
     </div>`;
   }
 
   function stageHtml(byId, killed) {
     const { phase, result, round } = state;
-    const joinUrl = `${location.origin}/?code=${state.code}`;
     switch (phase) {
       case 'lobby':
-        return `<div class="b-scene">
-          <h2 class="b-title">Scan to join!</h2>
-          <div class="b-qr">${makeQr(joinUrl)}</div>
-          <div class="b-code">${esc(state.code)}</div>
-          <div class="b-url">${esc(joinUrl)}</div>
+        return `<div class="b-scene b-lobby">
+          <div class="b-qr">${makeQr(`${location.origin}/?code=${state.code}&lang=${window.ImposterI18n.lang}`)}</div>
+          <div class="b-lobby-text">
+            <h2 class="b-title">${t('Scan to join')}</h2>
+            <p class="b-text">${t('Alone, or two together on one phone.')}</p>
+            <div class="b-code">${esc(state.code)}</div>
+            <div class="b-url">${esc(location.host)}</div>
+          </div>
         </div>`;
       case 'ready':
         return `<div class="b-scene">
           ${killNote(killed)}
-          <div class="b-big-emoji">🎭</div>
-          <h2 class="b-title">${round === 0 ? 'Who is the impostor?' : 'Talk it over'}</h2>
+          <div class="b-icon">${icon('eye')}</div>
+          <h2 class="b-title">${round === 0 ? t('Check your role') : t('Talk it over')}</h2>
           <p class="b-text">${round === 0
-            ? 'When your teacher says so, hold the button on your phone to see your role. Keep it secret!'
-            : 'Who do you trust? Say it in English before the next vote.'}</p>
+            ? t('Hold the button on your phone to see your role. Keep it secret!')
+            : t('Who do you trust? Say it in English before the next vote.')}</p>
         </div>`;
       case 'night':
         return `<div class="b-scene">
-          <div class="b-moon">🌙</div>
-          <h2 class="b-title">Night ${state.night ? state.night.no : ''}</h2>
+          <h2 class="b-title">${t('Night {n}', { n: state.night ? state.night.no : '' })}</h2>
           <div class="b-clock" id="clock">–:––</div>
-          <p class="b-text">Heads down and keep quiet. The impostors are choosing.</p>
+          <p class="b-text">${t('Heads down and keep quiet. The impostors are choosing.')}</p>
         </div>`;
       case 'task':
-        return `<div class="b-scene">
-          ${killNote(killed)}
-          <div class="b-big-emoji">🧩</div>
-          <h2 class="b-title">Task round</h2>
+        return `<div class="b-scene b-task">
+          <div><h2 class="b-title">${t('Solve tasks on your phone')}</h2>
+          <p class="b-text" id="task-message">${esc(fx.nightNote(state, killed))}</p></div>
           <div class="b-clock" id="clock">–:––</div>
-          <p class="b-text">Phones out! Solve the task on your phone to fill the team pot.</p>
         </div>`;
       case 'voting': {
         const runoff = state.inRunoff ? state.players.filter((player) => (state.candidateIds || []).includes(player.id)) : [];
         return `<div class="b-scene">
           ${killNote(killed)}
-          <h2 class="b-title">${state.inRunoff ? 'Runoff vote!' : `Round ${round}: Vote!`}</h2>
-          ${runoff.length ? `<div class="b-faces">${runoff.map((player) => `<div class="b-face"><div class="avatar big">${avatarHtml(player)}</div>${esc(player.name)}</div>`).join('<div class="b-face" style="align-self:center;font-size:2rem">VS</div>')}</div>` : ''}
-          ${ring(state.voteCount, state.activeCount)}
-          <div class="b-starter" id="starter">“${esc(STARTERS[starterIndex % STARTERS.length])}”</div>
-          <p class="b-text">📱 Vote on your phone</p>
+          <h2 class="b-title">${state.inRunoff ? t('Vote again!') : t('Talk & vote')}</h2>
+          ${runoff.length ? `<div class="b-faces">${runoff.map(face).join('')}</div>` : ''}
+          <div class="b-vote">${ring(state.voteCount, state.activeCount)}
+          <div><div class="b-starter" lang="en">“${esc(starter(state.grade, round))}”</div>
+          <p class="b-text">${state.inRunoff ? t('Pick one of these players.') : t('Talk to a partner. Then vote on your phone.')}</p></div></div>
         </div>`;
       }
       case 'result': {
@@ -333,10 +265,10 @@
             <div class="b-bar-track"><div class="b-bar-fill" style="width:${(row.n / max) * 100}%;animation-delay:${i * 120}ms"></div><div class="b-bar-name">${esc(row.player.name)}</div></div>
             <b>${row.n}</b></div>`).join('');
         const head = out
-          ? `<div class="b-out-face"><div class="avatar">${avatarHtml(out)}</div></div><h2 class="b-title">${esc(out.name)} is out!</h2>`
+          ? `<div class="b-out-face"><div class="avatar">${avatarHtml(out)}</div></div><h2 class="b-title">${esc(t('{name} is out!', { name: out.name }))}</h2>`
           : tied.length
-            ? `<div class="b-faces">${tied.map((player) => `<div class="b-face"><div class="avatar big">${avatarHtml(player)}</div>${esc(player.name)}</div>`).join('')}</div><h2 class="b-title">Tie! Runoff next</h2>`
-            : '<div class="b-big-emoji">🤝</div><h2 class="b-title">Tie. Nobody is out.</h2>';
+            ? `<div class="b-faces">${tied.map(face).join('')}</div><h2 class="b-title">${t('Tie! Runoff next')}</h2>`
+            : `<div class="b-icon">${icon('tie')}</div><h2 class="b-title">${t('Tie. Nobody is out.')}</h2>`;
         return `<div class="b-scene">
           ${killNote(killed)}
           ${head}
@@ -345,26 +277,26 @@
       }
       case 'duel':
         return `<div class="b-scene">
-          <h2 class="b-title">⚔️ Duel!</h2>
-          <p class="b-text">One impostor and one crew are left. Rock, paper, scissors on the phones!</p>
+          <h2 class="b-title">${t('Duel!')}</h2>
+          <p class="b-text">${t('One impostor and one crew are left. Rock, paper, scissors on the phones!')}</p>
           ${fx.duelHtml(state, avatarHtml)}
         </div>`;
       case 'over': {
         const crew = state.winner === 'crew';
         const impostors = state.players.filter((player) => (state.impostorIds || []).includes(player.id));
         return `<div class="b-scene">
-          <div class="b-big-emoji">${crew ? '🏆' : '🕵️'}</div>
-          <h2 class="b-title b-winner">${crew ? 'The crew wins!' : 'The impostors win!'}</h2>
-          ${state.duel && state.duel.winnerId ? `<div class="b-duel-note">⚔️ ${esc((byId.get(state.duel.winnerId) || {}).name || '')} won the duel ${Math.max(state.duel.scoreA, state.duel.scoreB)}–${Math.min(state.duel.scoreA, state.duel.scoreB)}!</div>` : ''}
-          <p class="b-text">${impostors.length === 1 ? 'The impostor was' : 'The impostors were'} …</p>
+          <div class="b-icon">${icon(crew ? 'trophy' : 'mask')}</div>
+          <h2 class="b-title b-winner">${crew ? t('The crew wins!') : t('The impostors win!')}</h2>
+          ${state.duel && state.duel.winnerId ? `<div class="b-duel-note">${esc(t('{name} won the duel {score}.', { name: (byId.get(state.duel.winnerId) || {}).name || '', score: `${Math.max(state.duel.scoreA, state.duel.scoreB)}–${Math.min(state.duel.scoreA, state.duel.scoreB)}` }))}</div>` : ''}
+          <p class="b-text">${impostors.length === 1 ? t('The impostor was') : t('The impostors were')} …</p>
           <div class="b-faces b-reveal">${impostors.map((player, i) => `<div class="b-face" style="--i:${i}"><div class="avatar">${avatarHtml(player)}</div>${esc(player.name)}</div>`).join('')}</div>
         </div>`;
       }
       default:
         return `<div class="b-scene">
-          <div class="b-big-emoji">👋</div>
-          <h2 class="b-title">Thanks for playing!</h2>
-          <p class="b-text">The game has ended.</p>
+          <div class="b-icon">${icon('party')}</div>
+          <h2 class="b-title">${t('Thanks for playing!')}</h2>
+          <p class="b-text">${t('The game has ended.')}</p>
         </div>`;
     }
   }
@@ -385,33 +317,33 @@
       if (impostor) classes.push('imp');
       if (!player.connected && phase === 'lobby') classes.push('offline');
       let tag = '';
-      if (!player.eliminated && phase === 'voting') tag = player.voted ? '<span class="tag ok">✓</span>' : '';
-      else if (!player.eliminated && phase === 'task') tag = `<span class="tag${player.taskOpen ? '' : ' ok'}">${player.taskCount || 0}</span>`;
-      else if (impostor) tag = '<span class="tag imp">🎭</span>';
+      if (!player.eliminated && phase === 'voting') tag = player.voted ? `<span class="tag ok">${icon('check')}</span>` : '';
+      else if (!player.eliminated && phase === 'task') tag = `<span class="tag${player.taskCount && !player.taskOpen ? ' ok' : ''}">${player.taskCount || 0}</span>`;
+      else if (impostor) tag = `<span class="tag imp">${icon('mask')}</span>`;
       else if (phase === 'result' && result && result.counts && result.counts[player.id] > 0) {
         tag = `<span class="tag${player.id === result.eliminatedId ? ' out' : ''}">${result.counts[player.id]}</span>`;
-      } else if (!player.eliminated && (state.clueIds || []).includes(player.id)) tag = '<span class="tag ok">✅ Crew</span>';
-      else if (!player.eliminated && (state.detectiveIds || []).includes(player.id)) tag = '<span class="tag">🕵️</span>';
+      } else if (!player.eliminated && (state.clueIds || []).includes(player.id)) tag = `<span class="tag ok">${t('Crew')}</span>`;
+      else if (!player.eliminated && (state.detectiveIds || []).includes(player.id)) tag = `<span class="tag sus">${icon('detective')}</span>`;
       return `<li class="${classes.join(' ')}" style="--i:${index}"><div class="avatar">${avatarHtml(player)}</div><div class="n">${esc(player.name)}</div>${tag}</li>`;
     }).join('');
   }
 
   // ---------------------------------------------------------------- Tegning
-  const PHASE_LABEL = { duel: '⚔️ Duel', lobby: '👋 Lobby', ready: '🎭 Get ready', night: '🌙 Night', task: '🧩 Task round', voting: '🗳️ Voting', result: '📊 Result', over: '🏁 Game over', ended: '👋 Ended' };
+  const PHASE_LABEL = { duel: t('Duel'), lobby: t('Lobby'), ready: t('Get ready'), over: t('Game over'), ended: t('Ended') };
+  const STEPS = [t('Night'), t('Task'), t('Vote'), t('Result')];
 
   function render() {
     if (state.series !== series) {
       // Ny runde med de samme spillerne: effekter og inngangsanimasjoner starter på nytt.
       if (series !== null) { played.clear(); seen.clear(); }
       series = state.series;
-      lastOut = null;
-      lastPot = null;
+      memory = {};
     }
     const { phase } = state;
     const byId = new Map(state.players.map((player) => [player.id, player]));
     const killed = state.players.filter((player) => (state.killedIds || []).includes(player.id));
 
-    const theme = phase === 'night' ? 'night' : phase === 'voting' ? 'vote' : phase === 'duel' ? 'duel' : phase === 'over' ? (state.winner === 'crew' ? 'win' : 'lose') : 'day';
+    const theme = phase === 'night' ? 'night' : phase === 'voting' ? 'vote' : phase === 'duel' ? 'duel' : phase === 'over' ? (state.winner === 'crew' ? 'win' : 'lose') : '';
     document.body.className = `board-page ${theme}`;
 
     // Fasestripe: klassen ser hvor vi er i rytmen Night, Task, Vote, Result
@@ -419,9 +351,10 @@
     const stepNo = STEP_OF[phase];
     $('b-phase').classList.toggle('strip', stepNo !== undefined);
     $('b-phase').innerHTML = stepNo === undefined ? esc(PHASE_LABEL[phase] || phase)
-      : ['🌙 Night', '✏️ Task', '🗳️ Vote', '📣 Result'].map((label, i) => `<b class="${i === stepNo ? 'on' : i < stepNo ? 'done' : ''}">${label}</b>`).join('<i>›</i>');
-    $('b-round').hidden = !state.round || !['result', 'ready'].includes(phase);
-    $('b-round').textContent = `Round ${state.round}`;
+      : STEPS.map((label, i) => `<b class="${i === stepNo ? 'on' : i < stepNo ? 'done' : ''}">${label}</b>`).join('');
+    const roundNo = fx.roundNo(state);
+    $('b-round').hidden = !roundNo || stepNo === undefined;
+    $('b-round').textContent = t('Round {n}', { n: roundNo });
     $('b-game').textContent = state.code;
     $('b-game').hidden = phase === 'lobby';
 
@@ -452,33 +385,38 @@
           count.classList.add('bump');
         }
       }
-      if ($('ring-total')) $('ring-total').textContent = `of ${total} have voted`;
+      if ($('ring-total')) $('ring-total').textContent = t('of {total} have voted', { total });
       lastVotes = state.voteCount;
+    }
+
+    // Den siste sabotasjen blir stående på tavla, også etter at banneret er borte.
+    const sabotages = (phase === 'task' && state.task.sabotages) || [];
+    const last = fx.SABOTAGE[sabotages[sabotages.length - 1]];
+    if (last) {
+      $('task-message').className = 'b-text alert';
+      $('task-message').innerHTML = `${icon(last[0])}${last[1]}`;
     }
 
     // Spillerne
     const count = state.players.length;
-    $('b-count').textContent = phase === 'lobby' || phase === 'ready' ? `${count} joined` : `${state.activeCount} left of ${count}`;
+    $('b-count').textContent = phase === 'lobby' || phase === 'ready' ? fx.joinedText(state.players) : t('{n} left of {total}', { n: state.activeCount, total: count });
     const grid = $('b-players');
     grid.innerHTML = tilesHtml();
     fitGrid();
 
-    // Potten
-    const showPot = Boolean(state.pot) && ['ready', 'night', 'voting', 'result'].includes(phase);
-    $('b-pot').hidden = !showPot;
+    // Skjoldet og fellespotten nederst
+    const showPot = Boolean(state.pot) && ['ready', 'night', 'task', 'voting', 'result'].includes(phase);
+    const shield = showPot ? fx.shieldHtml(state) : '';
+    $('b-foot').hidden = !showPot;
+    $('b-shield').innerHTML = shield;
+    $('b-shield').hidden = !shield;
     $('b-pot').innerHTML = showPot ? fx.potHtml(state.pot) : '';
 
-    // Noen er tilbake i spillet
-    const outNow = new Set(state.players.filter((player) => player.eliminated).map((player) => player.id));
-    if (effectsReady && lastOut) {
-      const back = state.players.filter((player) => lastOut.has(player.id) && !outNow.has(player.id));
-      if (back.length) {
-        snd.sfx('revive');
-        fx.banner(`💚 ${nameList(back)} ${back.length > 1 ? 'are' : 'is'} back!`);
-      }
-    }
-    lastOut = outNow;
-    playEffects(killed, byId);
+    fx.gameEffects({
+      state, killed, memory, live: effectsReady, once, avatarHtml,
+      sfx: (name) => snd.sfx(name),
+      onKill: (player) => { if (stage) stage.play('kill', { id: player.id }); },
+    });
 
     // Musikk og lyder ved fasebytte (bare live, ikke når tavla åpnes midt i et spill).
     snd.setMood({ lobby: 'day', ready: 'day', result: 'day', night: 'night', voting: 'vote', duel: 'vote', over: state.winner === 'crew' ? 'win' : 'lose' }[phase] || null);
@@ -535,21 +473,12 @@
   }
   setInterval(tickNight, 500);
 
-  // Setningsstartere under avstemmingen bytter hvert 8. sekund.
-  setInterval(() => {
-    starterIndex++;
-    const el = $('starter');
-    if (!el) return;
-    const fresh = el.cloneNode(false);
-    fresh.textContent = `“${STARTERS[starterIndex % STARTERS.length]}”`;
-    el.replaceWith(fresh);
-  }, 8000);
-
   // Viser «Reconnecting» hvis vi ikke har hørt noe på lenge.
   window.addEventListener('offline', () => { if (code) $('offline').hidden = false; });
   window.addEventListener('online', () => { $('offline').hidden = true; if (watcher) watcher.refresh(); });
 
   fx.setupFullscreen($('fs-btn'));
+  window.ImposterI18n.setupButton($('lang-btn'));
   snd.setupButton($('snd-btn'));
   if (stage) {
     stage.setupButton($('scene-btn'));

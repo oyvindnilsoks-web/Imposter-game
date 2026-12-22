@@ -31,6 +31,7 @@ const PUBLIC_FUNCTIONS = new Set([
   'imposter_ghost_pick',
   'imposter_new_round',
   'imposter_next_task',
+  'imposter_sabotage',
   'imposter_answer_task',
   'imposter_get_state',
   'imposter_duel_move',

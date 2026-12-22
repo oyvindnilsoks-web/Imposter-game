@@ -4,62 +4,75 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>The Impostor</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="preload" href="/vendor/inter.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/show.css">
   <link rel="manifest" href="/manifest.json">
-  <meta name="theme-color" content="#120a2e">
+  <meta name="theme-color" content="#f5f5f7">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="The Impostor">
   <link rel="apple-touch-icon" href="/icons/icon-180.png">
   <link rel="icon" href="/icons/icon-192.png">
 </head>
 <body>
+  <header class="topbar">
+    <span class="brand"><i data-icon="mask"></i>The Impostor</span>
+    <!-- Nedtelling i oppgaverunden og i avstemmingen -->
+    <span class="phase-timer" id="phase-timer" role="timer" hidden></span>
+    <button type="button" class="text-btn" id="lang-btn" hidden></button>
+    <button type="button" class="icon-btn" id="fs-btn" aria-label="Fullscreen" hidden></button>
+  </header>
   <div class="app">
     <header class="hero" id="hero">
-      <button type="button" class="icon-btn" id="fs-btn" aria-label="Fullscreen" hidden>⛶</button>
-      <div class="hero-brand">🎭 The Impostor</div>
       <div class="hero-eyebrow" id="hero-eyebrow">Join with a code</div>
       <h1 id="hero-title">Join the game</h1>
-      <p id="hero-sub">Enter your name to play.</p>
+      <p id="hero-sub">Scan the QR code from your teacher, or type the game code.</p>
     </header>
 
     <main class="sheet">
       <div class="notice" id="kill-note" hidden></div>
       <div class="pot" id="pot" hidden></div>
       <!-- Bli med -->
-      <section id="screen-join">
-        <h2>Hi!</h2>
-        <p class="lead">Scan the QR code from your teacher, or type the game code.</p>
+      <section id="screen-join" class="card">
         <form id="join-form" autocomplete="off">
           <label for="code">Game code</label>
           <input id="code" class="code" maxlength="4" placeholder="ABCD" autocapitalize="characters" spellcheck="false">
-          <div class="photo-pick">
-            <button type="button" class="photo-btn" id="photo-btn" aria-label="Take a photo of yourself"><span id="photo-preview">📷</span></button>
-            <div class="photo-text"><strong>Your photo</strong><span>Optional. Others see it while you play. It is never saved. You can add it later too.</span></div>
+          <fieldset class="team-pick">
+            <legend>Who is playing on this phone?</legend>
+            <div class="segmented">
+              <label><input type="radio" name="team" value="one" checked><span><i data-icon="user"></i>Just me</span></label>
+              <label><input type="radio" name="team" value="two"><span><i data-icon="users"></i>We are two</span></label>
+            </div>
+            <p class="field-note" id="team-note" hidden>You are one team: one phone, one secret role and one vote.</p>
+          </fieldset>
+          <div class="names">
+            <div><label for="name" id="name-label">Your name</label>
+            <input id="name" maxlength="20" placeholder="For example, Emma" autocomplete="given-name"></div>
+            <div id="name2-wrap" hidden><label for="name2">Second name</label>
+            <input id="name2" maxlength="13" placeholder="For example, Noah" autocomplete="off"></div>
           </div>
-          <label for="name">Your name</label>
-          <input id="name" maxlength="20" placeholder="For example, Emma" autocomplete="given-name">
+          <div class="photo-pick">
+            <button type="button" class="photo-btn" id="photo-btn" aria-label="Add a photo"><span id="photo-preview"></span></button>
+            <div class="photo-text"><strong>Add a photo</strong><span>Optional. Others see it while you play. It is never saved.</span></div>
+          </div>
+          <div class="error" id="join-error" role="alert"></div>
           <button class="btn" type="submit" id="join-btn">Join</button>
         </form>
-        <div class="error" id="join-error"></div>
       </section>
 
       <!-- Venter (lobby, mellom runder, etter avgitt stemme) -->
       <section id="screen-wait" hidden>
-        <div class="status">
+        <div class="status card">
           <div class="avatar big" id="wait-avatar"></div>
           <h2 id="wait-title"></h2>
           <p id="wait-text"></p>
+          <button type="button" class="btn secondary compact" id="wait-photo-btn" hidden></button>
+          <div class="progress" id="wait-progress" hidden><div id="wait-progress-bar"></div></div>
         </div>
-        <div class="photo-add"><button type="button" class="btn secondary compact" id="wait-photo-btn" hidden>📷 Add a photo</button></div>
-        <div class="progress" id="wait-progress" hidden><div id="wait-progress-bar"></div></div>
         <div id="wait-list-wrap" hidden>
-          <div class="section-title">Players <span id="wait-count"></span></div>
+          <div class="section-title"><h3>Players</h3><span id="wait-count"></span></div>
           <ul class="list grid" id="wait-list"></ul>
         </div>
       </section>
@@ -69,98 +82,100 @@
         <h2 id="vote-title">Who is the impostor?</h2>
         <p class="lead" id="vote-lead">You only have one vote, so choose carefully.</p>
         <ul class="list grid" id="vote-list"></ul>
-        <button class="btn" id="vote-btn" disabled>Vote</button>
+        <div class="sticky-action"><button class="btn" id="vote-btn" disabled>Vote</button></div>
       </section>
 
-      <!-- Natt: bare impostorene som er med ser denne. De andre ser venteskjermen. -->
+      <!-- Natt: crew og impostorer ser nesten samme skjerm, så ingen kan se på en mobil hvem som er hva. -->
       <section id="screen-night" hidden>
+        <div class="night-clock"><div class="night-time" id="night-time"></div><div class="progress"><div id="night-bar"></div></div></div>
+        <div class="mission-box" id="mission-box" hidden></div>
         <h2>Who do you pick tonight?</h2>
         <p class="lead" id="night-lead"></p>
-        <div class="mission-box" id="mission-box" hidden></div>
         <div class="night-status" id="night-status"></div>
-        <div class="night-time" id="night-time"></div>
-        <div class="progress"><div id="night-bar"></div></div>
         <ul class="list grid" id="night-list"></ul>
       </section>
 
-      <!-- Oppgaver: gir poeng til det felles potten -->
+      <!-- Oppgaver: gir poeng til skjoldet og fellespotten -->
       <section id="screen-task" hidden>
         <div class="pot" id="task-pot"></div>
-        <p class="task-note" id="task-note" hidden>🎭 Your answers do not fill the pot. Keep working so nobody suspects you.</p>
-        <h2 class="task-prompt" id="task-prompt"></h2>
-        <input class="task-input" id="task-input" type="text" inputmode="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Type your answer" maxlength="40" hidden>
-        <div id="task-built" class="task-built" hidden></div>
-        <div id="task-options" class="list grid"></div>
-        <button class="btn" id="task-check" hidden disabled>Check</button>
-        <div class="task-feedback" id="task-feedback"></div>
-        <button class="btn orange" id="task-next" hidden>Next task</button>
-        <button class="btn secondary" id="task-back">Back</button>
+        <div class="card task-card" id="task-card">
+          <h2 class="task-prompt" id="task-prompt" lang="en"></h2>
+          <input class="task-input" id="task-input" type="text" inputmode="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Type your answer" maxlength="40" hidden>
+          <div id="task-built" class="task-built" lang="en" hidden></div>
+          <div id="task-options" class="list grid" lang="en"></div>
+          <button class="btn" id="task-check" hidden disabled>Check</button>
+          <div class="task-feedback" id="task-feedback" role="status"></div>
+          <button class="btn" id="task-next" hidden>Next task</button>
+          <!-- Sabotasjen Freeze: ligger over oppgaven til tiden er ute -->
+          <div class="freeze" id="freeze" role="status" hidden><i data-icon="freeze"></i><strong>Frozen</strong><span id="freeze-text"></span></div>
+        </div>
+        <button class="btn plain" id="task-back">Back</button>
       </section>
 
       <!-- Galgespill for de som er ute. Gir ingen poeng. -->
-      <section id="screen-hangman" hidden>
+      <section id="screen-hangman" class="card" hidden>
         <h2>Hangman</h2>
-        <p class="lead">Guess the English word, one letter at a time. Just for fun. It gives no points.</p>
+        <p class="lead">Guess the English word, one letter at a time.</p>
         <div class="hm-lives" id="hm-lives"></div>
         <div class="hm-hint" id="hm-hint"></div>
         <div class="hm-word" id="hm-word"></div>
         <div class="hm-keys" id="hm-keys"></div>
-        <div class="task-feedback" id="hm-msg"></div>
-        <button class="btn orange" id="hm-next" hidden>Next word</button>
-        <button class="btn secondary" id="hm-back">Back to the game</button>
+        <div class="task-feedback" id="hm-msg" role="status"></div>
+        <button class="btn" id="hm-next" hidden>Next word</button>
+        <button class="btn plain" id="hm-back">Back to the game</button>
       </section>
 
       <!-- Arkaden: flere små ordspill for de som er ute (arcade.js). Gir ingen poeng. -->
-      <section id="screen-arcade" hidden>
+      <section id="screen-arcade" class="card" hidden>
         <div id="arcade-root"></div>
-        <button class="btn secondary" id="arcade-back">Back to the game</button>
+        <button class="btn plain" id="arcade-back">Back to the game</button>
       </section>
 
       <!-- Duellen: stein, saks, papir når én impostor og én crew er igjen -->
-      <section id="screen-duel" hidden>
+      <section id="screen-duel" class="card" hidden>
         <div id="duel-arena"></div>
         <div id="duel-play" hidden>
           <div class="rps-buttons" id="rps-buttons">
-            <button type="button" class="rps-btn" data-move="rock"><span>✊</span>Rock</button>
-            <button type="button" class="rps-btn" data-move="paper"><span>✋</span>Paper</button>
-            <button type="button" class="rps-btn" data-move="scissors"><span>✌️</span>Scissors</button>
+            <button type="button" class="rps-btn" data-move="rock"><span>✊</span><b>Rock</b></button>
+            <button type="button" class="rps-btn" data-move="paper"><span>✋</span><b>Paper</b></button>
+            <button type="button" class="rps-btn" data-move="scissors"><span>✌️</span><b>Scissors</b></button>
           </div>
         </div>
-        <div class="rps-wait" id="duel-wait"></div>
+        <div class="rps-wait" id="duel-wait" role="status"></div>
       </section>
 
       <!-- Resultat -->
       <section id="screen-result" hidden>
-        <div class="status" id="result-status">
+        <div class="status card" id="result-status">
           <div class="avatar big" id="result-avatar"></div>
           <h2 id="result-title"></h2>
           <p id="result-text"></p>
         </div>
-        <div class="section-title">Votes <span id="result-round"></span></div>
+        <div class="section-title"><h3>Votes</h3><span id="result-round"></span></div>
         <ul class="list grid" id="result-list"></ul>
       </section>
-      <div class="task-btn-wrap"><button class="btn orange" id="task-btn" hidden>📝 Earn points for the team</button></div>
+      <button class="btn" id="task-btn" hidden></button>
       <!-- Til de som er ute: noe nyttig å gjøre mens de andre blir ferdige. -->
       <div class="ghost-box" id="ghost-box" hidden></div>
-      <div class="out-note" id="out-note" hidden>
+      <div class="out-note card" id="out-note" hidden>
         <strong>You are out, but you can keep learning.</strong>
         <span>Work on your words while you wait for the others to finish.</span>
-        <a class="btn orange compact" href="https://glosemester.netlify.app" target="_blank" rel="noopener">Open Glosemester</a>
+        <a class="btn secondary compact" href="https://glosemester.netlify.app" target="_blank" rel="noopener">Open Glosemester</a>
       </div>
     </main>
   </div>
-  <!-- Nedtelling i oppgaverunden og i avstemmingen. -->
-  <div class="phase-timer" id="phase-timer" role="timer" hidden></div>
-  <!-- Impostorer ser rollen sin og lagkameratene hele spillet. Crew ser sin rolle bare mens de holder knappen inne. -->
-  <!-- Rollen din: vises bare mens du holder knappen inne. -->
-  <button type="button" class="role-peek" id="role-peek" hidden>👁 Hold to see your role</button>
-  <div class="role-sheet" id="role-sheet" hidden></div>
+  <!-- Rollen: vises mens knappen holdes inne. I oppgaverunden åpner et trykk det hemmelige arket i stedet. -->
+  <div class="role-bar" id="role-bar" hidden><button type="button" class="role-peek" id="role-peek"></button></div>
+  <div class="role-sheet" id="role-sheet" role="status" hidden></div>
+  <dialog class="secret" id="secret" aria-labelledby="secret-title"></dialog>
   <!-- Delt av join-skjermen og ventesiden, så den finnes uansett hvilken skjerm som vises. -->
   <input id="photo-input" type="file" accept="image/*" capture="user" hidden>
-  <div class="toast" id="toast" hidden></div>
+  <div class="toast" id="toast" role="status" hidden></div>
 
   <script src="/config.js"></script>
   <script src="/vendor/supabase.js"></script>
+  <script src="/i18n.js"></script>
+  <script src="/icons.js"></script>
   <script src="/api.js"></script>
   <script src="/fx.js"></script>
   <script src="/arcade.js"></script>

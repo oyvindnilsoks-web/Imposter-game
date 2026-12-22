@@ -4,26 +4,31 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>The Impostor – host</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="preload" href="/vendor/inter.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/show.css">
   <link rel="manifest" href="/manifest.json">
-  <meta name="theme-color" content="#120a2e">
+  <meta name="theme-color" content="#f5f5f7">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="The Impostor">
   <link rel="apple-touch-icon" href="/icons/icon-180.png">
   <link rel="icon" href="/icons/icon-192.png">
 </head>
 <body>
+  <header class="topbar">
+    <span class="brand"><i data-icon="mask"></i>The Impostor</span>
+    <!-- Hvor i runden vi er -->
+    <ol class="steps" id="steps" aria-label="Game steps" hidden>
+      <li data-step="lobby">Join</li><li data-step="pick">Pick</li><li data-step="night">Night</li><li data-step="task">Task</li><li data-step="vote">Talk &amp; vote</li><li data-step="result">Result</li>
+    </ol>
+    <button type="button" class="text-btn" id="lang-btn" hidden></button>
+    <button type="button" class="icon-btn" id="snd-btn" aria-label="Sound" hidden></button>
+    <button type="button" class="icon-btn" id="fs-btn" aria-label="Fullscreen" hidden></button>
+  </header>
   <div class="app wide">
     <header class="hero" id="hero">
-      <button type="button" class="icon-btn" id="snd-btn" aria-label="Sound" hidden>🔊</button>
-      <button type="button" class="icon-btn" id="fs-btn" aria-label="Fullscreen" hidden>⛶</button>
-      <div class="hero-brand">🎭 The Impostor</div>
       <div class="hero-eyebrow" id="hero-eyebrow">Teacher view</div>
       <h1 id="hero-title">Create a game</h1>
       <p id="hero-sub">Students scan a QR code to join.</p>
@@ -31,97 +36,89 @@
 
     <main class="sheet">
       <!-- Før spillet er laget -->
-      <section id="screen-create">
+      <section id="screen-create" class="card">
         <h2>Ready to play?</h2>
         <p class="lead">You get a QR code. Students scan it to enter the lobby.</p>
-        <div class="warn" id="setup-warn" hidden>
-          The game is not connected to Supabase yet. Add the project URL and key to <b>public/config.js</b>.
-        </div>
+        <div class="warn" id="setup-warn" hidden>The game is not connected to Supabase yet. Add the project URL and key to public/config.js.</div>
         <button class="btn" id="create-btn">Create new game</button>
-        <div class="error" id="create-error"></div>
+        <div class="error" id="create-error" role="alert"></div>
+        <a class="btn plain" href="/manual" target="_blank" rel="noopener">Rules and guide (in Norwegian)</a>
       </section>
 
       <!-- Spillet er i gang -->
-      <section id="screen-game" hidden>
-        <div class="host-grid">
-          <div class="host-side">
-        <div class="notice" id="kill-note" hidden></div>
-        <div class="pot" id="pot" hidden></div>
-        <div id="qr-block" hidden>
-          <div class="qr-card">
-            <div class="qr" id="qr-img" role="img" aria-label="QR code to join the game"></div>
-            <div class="code" id="qr-code"></div>
-            <div class="url" id="qr-url"></div>
+      <section id="screen-game" class="host-grid" hidden>
+        <div class="host-side">
+          <div class="card" id="host-card">
+            <div id="qr-block" class="qr-card" hidden>
+              <div class="qr" id="qr-img" role="img" aria-label="QR code to join the game"></div>
+              <div class="code" id="qr-code"></div>
+              <div class="url" id="qr-url"></div>
+            </div>
+            <div id="result-banner" hidden>
+              <div class="status">
+                <div class="avatar big" id="banner-avatar"></div>
+                <h2 id="banner-title"></h2>
+                <div class="big-clock" id="banner-clock" role="timer" hidden></div>
+                <p id="banner-text"></p>
+              </div>
+            </div>
+            <!-- Duellen: stein, saks, papir når én impostor og én crew er igjen -->
+            <div class="duel-box" id="duel-box" hidden></div>
+            <div id="vote-progress" hidden>
+              <div class="section-title"><h3>Voting</h3><span id="vote-progress-text"></span></div>
+              <div class="progress"><div id="vote-progress-bar"></div></div>
+            </div>
+            <div class="notice" id="kill-note" hidden></div>
+
+            <!-- Én hovedknapp om gangen -->
+            <div class="grade-pick" id="grade-pick" hidden>
+              <span id="grade-label">Task level</span>
+              <div class="segmented" role="group" aria-labelledby="grade-label">
+                <button type="button" data-grade="5">5th grade</button>
+                <button type="button" data-grade="7">7th grade</button>
+                <button type="button" data-grade="0">Mixed</button>
+              </div>
+            </div>
+            <button class="btn" id="start-btn" hidden>Start game</button>
+            <button class="btn" id="imp-btn" hidden>Pick impostors</button>
+            <button class="btn" id="night-btn" hidden></button>
+            <button class="btn" id="vote-btn" hidden></button>
+            <button class="btn" id="again-btn" hidden>New game, same players</button>
+            <button class="btn secondary" id="duel-random-btn" hidden>Random move for anyone who has not chosen</button>
+            <button class="btn secondary" id="new-btn" hidden>Create new game</button>
+            <p class="hint" id="action-hint"></p>
+            <details class="more" id="more-box" hidden><summary>More options</summary>
+              <label class="night-secs" id="night-secs-row"><span>Night length</span><select id="night-secs"><option value="30">30 s</option><option value="60" selected>1 min</option><option value="90">1.5 min</option><option value="120">2 min</option></select></label>
+              <button class="btn plain" id="skip-btn" hidden>Skip to the vote</button>
+              <button class="btn plain" id="night-end-btn" hidden>End the night now</button>
+              <button class="btn plain" id="close-btn" hidden>Close the vote now</button>
+              <button class="btn plain" id="kill-btn" hidden>Mark a player as killed</button>
+              <button class="btn plain" id="revive-btn" hidden>Bring someone back</button>
+              <a class="btn plain" href="/manual" target="_blank" rel="noopener">Rules and guide (in Norwegian)</a>
+              <button class="btn plain danger" id="end-btn" hidden>End game</button>
+            </details>
           </div>
+          <div class="pot" id="pot" hidden></div>
+          <a class="board-link" id="board-link" target="_blank" rel="noopener" hidden><i data-icon="screen"></i><span><b>Show the game on the board</b><small id="board-url"></small></span></a>
         </div>
-
-        <div id="result-banner" hidden>
-          <div class="status" id="banner-status">
-            <div class="avatar big" id="banner-avatar"></div>
-            <h2 id="banner-title"></h2>
-            <p id="banner-text"></p>
-          </div>
-        </div>
-
-        <!-- Duellen: stein, saks, papir når én impostor og én crew er igjen -->
-        <div class="duel-box" id="duel-box" hidden></div>
-
-        <div id="vote-progress" hidden>
-          <div class="section-title">Vote <span id="vote-progress-text"></span></div>
-          <div class="progress"><div id="vote-progress-bar"></div></div>
-        </div>
-
-        
-
-        <!-- Hvor i runden vi er: lyser opp steget som gjelder nå -->
-        <ol class="steps" id="steps" aria-label="Game steps">
-          <li data-step="lobby">Join</li><li data-step="pick">Pick</li><li data-step="night">Night</li><li data-step="task">Task</li><li data-step="vote">Vote</li><li data-step="result">Result</li>
-        </ol>
-        <div class="grade-pick" id="grade-pick" hidden>
-          <span>Task level:</span>
-          <button type="button" class="chip" data-grade="5">5th grade</button>
-          <button type="button" class="chip" data-grade="7">7th grade</button>
-          <button type="button" class="chip" data-grade="0">Mixed</button>
-        </div>
-        <button class="btn" id="start-btn" hidden>Start game</button>
-        <button class="btn orange" id="imp-btn" hidden>Pick impostors</button>
-        <div class="night-start" id="night-start" hidden>
-          <button class="btn orange" id="night-btn">🌙 Start the night</button>
-          <label class="night-secs">Time <select id="night-secs"><option value="30">30 s</option><option value="60" selected>1 min</option><option value="90">1.5 min</option><option value="120">2 min</option></select></label>
-        </div>
-        <details class="more" id="more-box" hidden><summary>More options</summary>
-        <button class="btn secondary" id="kill-btn" hidden>💀 Someone was killed</button>
-        <button class="btn secondary" id="revive-btn" hidden>💚 Bring someone back</button>
-        <button class="link-btn" id="end-btn" hidden>End game</button>
-        </details>
-        <button class="btn secondary" id="night-end-btn" hidden>End the night now</button>
-        <button class="btn" id="vote-btn" hidden></button>
-        <button class="btn secondary" id="close-btn" hidden>Close vote now</button>
-        <button class="btn secondary" id="duel-random-btn" hidden>🎲 Random move for anyone who has not chosen</button>
-        <div class="hint" id="action-hint"></div>
-        <a class="board-link" id="board-link" target="_blank" rel="noopener" hidden>📺 Show the game on the board <span id="board-url"></span></a>
-        <button class="btn orange" id="again-btn" hidden>🔄 New round, same players</button>
-        <button class="btn secondary" id="new-btn" hidden>Create new game</button>
-      </div>
-          <div class="host-main">
-        <div class="section-title"><span id="list-title" style="font-size:18px;font-weight:600;color:inherit"></span><span id="list-count"></span></div>
-        <ul class="list grid" id="players"></ul>
-          </div>
+        <div class="host-main">
+          <div class="section-title"><h2>Players</h2><span id="list-count"></span></div>
+          <ul class="list grid" id="players"></ul>
         </div>
       </section>
     </main>
   </div>
-  <!-- Velg impostorer: synlige for læreren (Hide sløret dem), og sendt først når du trykker Save. -->
+  <!-- Velg impostorer: synlige for læreren (Hide skjuler dem), og sendt først når du trykker Save. -->
   <div class="modal" id="imp-modal" role="dialog" aria-modal="true" aria-labelledby="imp-title" hidden>
     <div class="modal-card">
       <h2 id="imp-title">Pick the impostors</h2>
       <p class="lead">Make sure nobody can see the screen. Tap Hide if others are looking.</p>
-      <div class="imp-random"><span>🎲 Pick at random:</span><span id="imp-random-btns"></span></div>
+      <div class="imp-random"><span>Pick at random</span><span id="imp-random-btns"></span></div>
       <div class="imp-stage blurred" id="imp-stage">
         <ul class="list grid" id="imp-list"></ul>
-        <button type="button" class="btn orange imp-reveal" id="imp-show">Show</button>
+        <button type="button" class="btn compact imp-reveal" id="imp-show">Show</button>
       </div>
-      <div class="hint" id="imp-hint"></div>
+      <p class="hint" id="imp-hint"></p>
       <div class="modal-actions">
         <button type="button" class="btn secondary" id="imp-cancel">Cancel</button>
         <button type="button" class="btn secondary" id="imp-hide" hidden>Hide</button>
@@ -133,7 +130,7 @@
   <div class="modal" id="kill-modal" role="dialog" aria-modal="true" aria-labelledby="kill-title" hidden>
     <div class="modal-card">
       <h2 id="kill-title">Who was killed?</h2>
-      <p class="lead">The player is out of the game, and everyone sees it. Then start the vote.</p>
+      <p class="lead">The player is out of the game, and everyone sees it.</p>
       <ul class="list grid" id="kill-list"></ul>
       <div class="modal-actions">
         <button type="button" class="btn secondary" id="kill-cancel">Cancel</button>
@@ -153,11 +150,13 @@
       </div>
     </div>
   </div>
-  <div class="toast" id="toast" hidden></div>
+  <div class="toast" id="toast" role="status" hidden></div>
 
   <script src="/config.js"></script>
   <script src="/vendor/supabase.js"></script>
   <script src="/vendor/qrcode.js"></script>
+  <script src="/i18n.js"></script>
+  <script src="/icons.js"></script>
   <script src="/api.js"></script>
   <script src="/fx.js"></script>
   <script src="/sound.js"></script>

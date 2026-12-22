@@ -2,6 +2,8 @@
 // Alt skjer bare på elevens egen skjerm. Ingenting sendes til databasen, og det gir ingen poeng i spillet.
 // Stjernene er bare for moro og forsvinner når siden lukkes.
 window.ImposterArcade = (() => {
+  const { t } = window.ImposterI18n;
+  const { icon } = window.ImposterIcons;
   // Enkle engelske ord (A1–A2) med et bilde som hint
   const WORDS = [
     ['apple', '🍎'], ['house', '🏠'], ['water', '💧'], ['happy', '😀'], ['green', '🟢'], ['sun', '☀️'], ['moon', '🌙'],
@@ -15,10 +17,10 @@ window.ImposterArcade = (() => {
   ];
 
   const GAMES = [
-    { id: 'hangman', icon: '🪢', name: 'Hangman', text: 'Guess the word' },
-    { id: 'scramble', icon: '🔀', name: 'Word Scramble', text: 'Fix the mixed letters' },
-    { id: 'memory', icon: '🃏', name: 'Memory Match', text: 'Find the pairs' },
-    { id: 'emoji', icon: '🤔', name: 'Emoji Quiz', text: 'Pick the right word' },
+    { id: 'hangman', icon: 'key', name: t('Hangman'), text: t('Guess the word') },
+    { id: 'scramble', icon: 'shuffle', name: t('Word Scramble'), text: t('Fix the mixed letters') },
+    { id: 'memory', icon: 'layers', name: t('Memory Match'), text: t('Find the pairs') },
+    { id: 'emoji', icon: 'help', name: t('Emoji Quiz'), text: t('Pick the right word') },
   ];
 
   let stars = 0;
@@ -35,10 +37,10 @@ window.ImposterArcade = (() => {
 
   // Menyen med spill. Vises i boksen for de som er ute.
   function menuHtml() {
-    return `<div class="arcade-head"><h3>🎮 Arcade</h3><span class="arcade-stars" aria-label="Stars">⭐ ${stars}</span></div>
-      <p>Play while you wait. Just for fun, no points.</p>
+    return `<div class="arcade-head"><h3>${t('Arcade')}</h3><span class="arcade-stars" aria-label="${t('Stars')}">${icon('star')}<b>${stars}</b></span></div>
+      <p>${t('Play while you wait. Just for fun, no points.')}</p>
       <div class="arcade-tiles">${GAMES.map((game) => `<button type="button" class="arcade-tile" data-game="${game.id}">
-        <span class="arcade-icon">${game.icon}</span><b>${game.name}</b><small>${game.text}</small></button>`).join('')}</div>`;
+        <span class="arcade-icon">${icon(game.icon)}</span><b>${game.name}</b><small>${game.text}</small></button>`).join('')}</div>`;
   }
 
   // ---- Spillene. Hvert spill tegner seg selv i `root` og kaller `win()` når en runde er klart.
@@ -50,7 +52,7 @@ window.ImposterArcade = (() => {
     stars += count;
     const badge = root && root.querySelector('.arcade-stars');
     if (badge) {
-      badge.textContent = `⭐ ${stars}`;
+      badge.querySelector('b').textContent = stars;
       badge.classList.remove('bump');
       void badge.offsetWidth;
       badge.classList.add('bump');
@@ -58,10 +60,10 @@ window.ImposterArcade = (() => {
   }
 
   function frame(title, lead, body) {
-    root.innerHTML = `<div class="arcade-head"><h2>${title}</h2><span class="arcade-stars">⭐ ${stars}</span></div>
+    root.innerHTML = `<div class="arcade-head"><h2>${title}</h2><span class="arcade-stars" aria-label="${t('Stars')}">${icon('star')}<b>${stars}</b></span></div>
       <p class="lead">${lead}</p><div class="arcade-game">${body}</div>
       <div class="task-feedback" id="arc-msg"></div>
-      <button class="btn orange" id="arc-next" hidden>Next</button>`;
+      <button class="btn" id="arc-next" hidden>${t('Next')}</button>`;
   }
 
   function say(text, good) {
@@ -82,9 +84,9 @@ window.ImposterArcade = (() => {
     let letters = shuffle([...word]);
     if (letters.join('') === word) letters = [...word].reverse();
     let typed = [];
-    frame('🔀 Word Scramble', 'Tap the letters in the right order.', `<div class="hm-hint">${hint}</div>
+    frame(t('Word Scramble'), t('Tap the letters in the right order.'), `<div class="hm-hint">${hint}</div>
       <div class="arc-answer" id="arc-answer"></div><div class="arc-letters" id="arc-letters"></div>
-      <button type="button" class="link-btn" id="arc-undo">↩ Undo</button>`);
+      <button type="button" class="link-btn" id="arc-undo">${t('Undo')}</button>`);
     const draw = () => {
       root.querySelector('#arc-answer').innerHTML = [...word].map((_, i) => `<span>${typed[i] !== undefined ? esc(letters[typed[i]].toUpperCase()) : ''}</span>`).join('');
       root.querySelector('#arc-letters').innerHTML = letters.map((letter, i) => `<button type="button" data-i="${i}" ${typed.includes(i) ? 'disabled' : ''}>${esc(letter.toUpperCase())}</button>`).join('');
@@ -98,12 +100,12 @@ window.ImposterArcade = (() => {
       if (typed.length === word.length) {
         const guess = typed.map((i) => letters[i]).join('');
         if (guess === word) {
-          say(`🎉 Yes! ${word.toUpperCase()}`, true);
+          say(t('Yes! {word}', { word: word.toUpperCase() }), true);
           root.querySelector('#arc-answer').classList.add('good');
           win();
           showNext(scramble);
         } else {
-          say('Not quite. Try again!', false);
+          say(t('Not quite. Try again!'), false);
           root.querySelector('#arc-answer').classList.add('shake');
           setTimeout(() => {
             typed = [];
@@ -127,7 +129,7 @@ window.ImposterArcade = (() => {
     const found = new Set();
     let open = [];
     let tries = 0;
-    frame('🃏 Memory Match', 'Find the picture and the word that go together.', `<div class="arc-memory" id="arc-memory">${cards.map((card, i) => `<button type="button" class="arc-card ${card.kind}" data-i="${i}"><span>${esc(card.face)}</span></button>`).join('')}</div>`);
+    frame(t('Memory Match'), t('Find the picture and the word that go together.'), `<div class="arc-memory" id="arc-memory">${cards.map((card, i) => `<button type="button" class="arc-card ${card.kind}" data-i="${i}"><span>${esc(card.face)}</span></button>`).join('')}</div>`);
     const grid = root.querySelector('#arc-memory');
     grid.onclick = (event) => {
       const button = event.target.closest('[data-i]');
@@ -142,7 +144,7 @@ window.ImposterArcade = (() => {
         found.add(a.key);
         open = [];
         if (found.size === pairs.length) {
-          say(`🎉 All pairs in ${tries} tries!`, true);
+          say(t('All pairs in {n} tries!', { n: tries }), true);
           win(tries <= 9 ? 3 : tries <= 13 ? 2 : 1);
           showNext(memory);
         }
@@ -160,7 +162,7 @@ window.ImposterArcade = (() => {
   function emoji() {
     const options = pick(3);
     const [word, hint] = options[Math.floor(Math.random() * options.length)];
-    frame('🤔 Emoji Quiz', 'Which word matches the picture?', `<div class="hm-hint arc-big">${hint}</div>
+    frame(t('Emoji Quiz'), t('Which word matches the picture?'), `<div class="hm-hint arc-big">${hint}</div>
       <div class="arc-options" id="arc-options">${options.map(([option]) => `<button type="button" class="btn secondary" data-word="${esc(option)}">${esc(option)}</button>`).join('')}</div>`);
     root.querySelector('#arc-options').onclick = (event) => {
       const button = event.target.closest('[data-word]');
@@ -172,7 +174,7 @@ window.ImposterArcade = (() => {
         if (el.dataset.word === word) el.classList.add('right');
       });
       if (!right) button.classList.add('wrong');
-      say(right ? '🎉 Correct!' : `It was ${word.toUpperCase()}.`, right);
+      say(right ? t('Correct!') : t('It was {word}.', { word: word.toUpperCase() }), right);
       if (right) win();
       showNext(emoji);
     };

@@ -1,6 +1,8 @@
 // Effekter og små hjelpere: avsløring av hvem som er ute, drap, konfetti, fullskjerm og skjerm som ikke slukner.
 // Ingenting her blokkerer knapper, og alt slås av for de som har «reduser bevegelse» på.
 window.ImposterFx = (() => {
+  const { t, list } = window.ImposterI18n;
+  const { icon } = window.ImposterIcons;
   const reduceMotion = () => Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   function esc(text) {
@@ -22,8 +24,8 @@ window.ImposterFx = (() => {
     setTimeout(next, step.ms);
   }
 
-  function enqueue(play, ms) {
-    if (reduceMotion()) return;
+  function enqueue(play, ms, always = false) {
+    if (reduceMotion() && !always) return;
     queue.push({ play, ms });
     if (!playing) next();
   }
@@ -39,20 +41,20 @@ window.ImposterFx = (() => {
 
   // Avatarene er ferdig HTML fra siden (bilde eller emoji). Tittel og tekst er vanlig tekst.
   function reveal({ avatars, title, text }) {
-    const faces = avatars.map((avatar) => `<div class="fx-avatar">${avatar}</div>`).join('<div class="fx-vs">VS</div>');
+    const faces = avatars.map((avatar) => `<div class="fx-avatar">${avatar}</div>`).join('');
     enqueue(() => overlay('fx-reveal', `<div class="fx-card"><div class="fx-faces">${faces}</div><div class="fx-title">${esc(title)}</div><div class="fx-text">${esc(text)}</div></div>`, 3200), 3200);
   }
 
   // Spenning før avsløringen: «The votes are in …» med trommer. `sound` spilles samtidig.
   // Med «reduser bevegelse» hoppes overlegget over, men lyden spilles fortsatt.
-  function suspense({ title = 'The votes are in…', sound } = {}) {
+  function suspense({ title = t('The votes are in …'), sound } = {}) {
     if (reduceMotion()) {
       if (sound) sound();
       return;
     }
     enqueue(() => {
       if (sound) sound();
-      overlay('fx-suspense', `<div class="fx-card"><div class="fx-drum">🥁</div><div class="fx-title">${esc(title)}</div><div class="fx-dots"><i></i><i></i><i></i></div></div>`, 2300);
+      overlay('fx-suspense', `<div class="fx-card"><div class="fx-title">${esc(title)}</div><div class="fx-dots"><i></i><i></i><i></i></div></div>`, 2300);
     }, 2300);
   }
 
@@ -68,18 +70,18 @@ window.ImposterFx = (() => {
 
   // ---- Duellen: stein, saks, papir
   const RPS = { rock: '✊', paper: '✋', scissors: '✌️' };
-  const RPS_NAME = { rock: 'Rock', paper: 'Paper', scissors: 'Scissors' };
+  const RPS_NAME = { rock: t('Rock'), paper: t('Paper'), scissors: t('Scissors') };
 
   // Stor intro når duellen starter
   function duelIntro({ a, b }) {
     enqueue(() => overlay('fx-duel-intro', `<div class="fx-card">
-      <div class="fx-title duel-word">⚔️ DUEL!</div>
+      <div class="fx-title duel-word">${t('Duel!')}</div>
       <div class="fx-faces duel-faces">
         <div class="duel-in left"><div class="fx-avatar">${a.avatar}</div><b>${esc(a.name)}</b></div>
-        <div class="fx-vs">VS</div>
+        <div class="fx-vs">${icon('duel')}</div>
         <div class="duel-in right"><div class="fx-avatar">${b.avatar}</div><b>${esc(b.name)}</b></div>
       </div>
-      <div class="fx-text">One impostor. One crew. Rock, paper, scissors: first to 3 wins!</div>
+      <div class="fx-text">${t('One impostor. One crew. First to 3 wins!')}</div>
     </div>`, 4200), 4200);
   }
 
@@ -92,7 +94,7 @@ window.ImposterFx = (() => {
         <b>${esc(player.name)}</b>
       </div>`;
     enqueue(() => overlay(`fx-rps${w === 'tie' ? ' tie' : ''}`, `<div class="fx-card">
-      <div class="rps-chant"><span>Rock</span><span>Paper</span><span>Scissors</span><span class="shoot">Shoot!</span></div>
+      <div class="rps-chant">${t('Rock, paper, scissors, shoot!').split(', ').map((word, i) => `<span${i === 3 ? ' class="shoot"' : ''}>${word}</span>`).join('')}</div>
       <div class="rps-row">${side('a', a, aMove)}<div class="rps-score">${esc(score)}</div>${side('b', b, bMove)}</div>
       <div class="fx-title">${esc(title)}</div>
     </div>`, 4300), 4300);
@@ -108,17 +110,17 @@ window.ImposterFx = (() => {
     const fighter = (id, score, who) => {
       const player = byId.get(id) || { name: '?', avatar: '❔' };
       const cls = d.winnerId ? (d.winnerId === id ? ' win' : ' lose') : '';
-      const status = d.winnerId ? (d.winnerId === id ? '🏆 Winner' : '') : played.has(id) ? '✅ Ready' : '🤔 Choosing…';
+      const status = d.winnerId ? (d.winnerId === id ? t('Winner') : '') : played.has(id) ? `${icon('check')}${t('Ready')}` : t('Choosing …');
       return `<div class="duel-fighter ${who}${cls}${played.has(id) && !d.winnerId ? ' ready' : ''}">
         <div class="avatar duel-av">${avatarHtml(player)}</div>
-        <b class="duel-name">${esc(player.name)}${id === meId ? ' (you)' : ''}</b>
-        <div class="duel-pips" aria-label="${score} points">${pips(score)}</div>
+        <b class="duel-name">${esc(id === meId ? t('{name} (you)', { name: player.name }) : player.name)}</b>
+        <div class="duel-pips" role="img" aria-label="${t('{n} points in the duel', { n: score })}">${pips(score)}</div>
         <div class="duel-status">${status}</div>
       </div>`;
     };
     return `<div class="duel-arena${calm ? ' calm' : ''}">
-      <div class="duel-row">${fighter(d.a, d.scoreA, 'a')}<div class="duel-vs">VS</div>${fighter(d.b, d.scoreB, 'b')}</div>
-      <div class="duel-sub">${d.winnerId ? 'The duel is over' : `Round ${d.round} · First to 3 wins`}</div>
+      <div class="duel-row">${fighter(d.a, d.scoreA, 'a')}<div class="duel-vs">${icon('duel')}</div>${fighter(d.b, d.scoreB, 'b')}</div>
+      <div class="duel-sub">${d.winnerId ? t('The duel is over') : t('Round {n}. First to 3 wins.', { n: d.round })}</div>
     </div>`;
   }
 
@@ -143,7 +145,7 @@ window.ImposterFx = (() => {
       if (round.w === 'a') sa += 1;
       if (round.w === 'b') sb += 1;
       const score = `${sa} – ${sb}`;
-      const title = round.w === 'tie' ? 'Tie! Go again' : `${(round.w === 'a' ? a : b).name} wins round ${round.round}!`;
+      const title = round.w === 'tie' ? t('Tie! Go again') : t('{name} wins round {n}!', { name: (round.w === 'a' ? a : b).name, n: round.round });
       once(`${keyPrefix}duel-${d.a}-${d.b}-${round.round}`, () => {
         then(() => sound('rps'));
         duelRound({ a, b, aMove: round.a, bMove: round.b, w: round.w, title, score });
@@ -154,21 +156,24 @@ window.ImposterFx = (() => {
   // Vinnershow når spillet er slutt
   function winner({ crew, title, text }) {
     const cls = crew ? 'crew' : 'imp';
-    enqueue(() => overlay(`fx-winner ${cls}`, `<div class="fx-card"><div class="fx-trophy">${crew ? '🏆' : '🎭'}</div><div class="fx-title">${esc(title)}</div><div class="fx-text">${esc(text)}</div></div>`, 3800), 3800);
+    enqueue(() => overlay(`fx-winner ${cls}`, `<div class="fx-card"><div class="fx-trophy">${icon(crew ? 'trophy' : 'mask')}</div><div class="fx-title">${esc(title)}</div><div class="fx-text">${esc(text)}</div></div>`, 3800), 3800);
   }
 
   function kill({ avatar, title }) {
-    enqueue(() => overlay('fx-kill', `<div class="fx-card"><div class="fx-skull">💀</div><div class="fx-faces"><div class="fx-avatar">${avatar}</div></div><div class="fx-title">${esc(title)}</div></div>`, 3000), 3000);
+    if (reduceMotion()) return void banner(title, 'skull');
+    enqueue(() => overlay('fx-kill', `<div class="fx-card"><div class="fx-faces"><div class="fx-avatar">${avatar}</div></div><div class="fx-title">${esc(title)}</div></div>`, 2800), 2800);
   }
 
-  function banner(text) {
+  // Korte beskjeder vises også med «reduser bevegelse», bare uten animasjon.
+  function banner(text, name = '') {
     enqueue(() => {
       const el = document.createElement('div');
       el.className = 'fx-banner';
-      el.textContent = text;
+      el.setAttribute('role', 'status');
+      el.innerHTML = `${name ? icon(name) : ''}<span>${esc(text)}</span>`;
       document.body.appendChild(el);
-      setTimeout(() => el.remove(), 1800);
-    }, 1800);
+      setTimeout(() => el.remove(), 2400);
+    }, 2400, true);
   }
 
   // Konfetti i lyse farger, eller færre og mørkere biter når impostorene vinner.
@@ -185,7 +190,7 @@ window.ImposterFx = (() => {
       const ctx = canvas.getContext('2d');
       ctx.scale(ratio, ratio);
 
-      const colors = dark ? ['#b8165c', '#4a1fb0', '#23153f', '#c78a00'] : ['#ffcc33', '#ff3d8b', '#7b3cff', '#2de2e6', '#ffffff', '#ffe9a8'];
+      const colors = dark ? ['#d70015', '#8e8e93', '#48484a'] : ['#0a84ff', '#30d158', '#ffd60a', '#ff9f0a', '#64d2ff', '#ffffff'];
       const pieces = Array.from({ length: dark ? 70 : 150 }, () => ({
         x: Math.random() * width,
         y: -20 - Math.random() * height * 0.6,
@@ -228,8 +233,8 @@ window.ImposterFx = (() => {
     if (!request || !exit || standalone) return;
     const active = () => Boolean(document.fullscreenElement || document.webkitFullscreenElement);
     const update = () => {
-      button.textContent = active() ? '✕' : '⛶';
-      button.setAttribute('aria-label', active() ? 'Exit fullscreen' : 'Fullscreen');
+      button.innerHTML = icon(active() ? 'window' : 'fullscreen');
+      button.setAttribute('aria-label', active() ? t('Exit fullscreen') : t('Fullscreen'));
     };
     button.hidden = false;
     update();
@@ -259,18 +264,156 @@ window.ImposterFx = (() => {
     });
   }
 
-  // Det felles potten: en stolpe med to nivåmerker. Brukes av både elev- og vertssiden.
-  const LEVELS = ['🔎 Clue', '🛡️ Shield', '🕵️ Detective', '💚 Revive', '🗳️ Vote reveal', '⚖️ Double vote'];
+  // Skjoldet i denne runden. Målet er felles: nok riktige svar i oppgaverunden stopper neste drap.
+  // En eldre database sender ikke `shield`. Da vises ingenting.
+  function shieldHtml(state) {
+    const shield = state.shield;
+    if (!shield) return '';
+    const box = (cls, name, title, side, rest) => `<div class="shield ${cls}">${icon(name)}<div class="shield-body"><div class="shield-head"><strong>${title}</strong><span>${side}</span></div>${rest}</div></div>`;
+    if (shield.ready) return box('ready', 'shield-check', t('Shield is ready'), '', `<p>${t('The next kill will fail.')}</p>`);
+    const values = { n: shield.points, total: shield.goal };
+    if (state.phase !== 'task') return box('none', 'shield', t('No shield tonight'), '', `<p>${t('The crew got {n} of {total} right answers.', values)}</p>`);
+    const left = shield.goal - shield.points;
+    return box('', 'shield', t('Shield'), t('{n} of {total}', values), `<div class="progress"><div style="width:${(shield.points / shield.goal) * 100}%"></div></div>
+      <p>${left === 1 ? t('One more right answer stops the next kill.') : t('{n} more right answers stop the next kill.', { n: left })}</p>`);
+  }
+
+  // Fellespotten: en stolpe med seks nivåer. Brukes av elev-, lærer- og tavlesiden.
+  const LEVELS = [
+    ['search', t('Clue')], ['clock', t('Extra time')], ['detective', t('Detective')],
+    ['heart', t('Revive')], ['vote', t('Vote reveal')], ['scale', t('Double vote')],
+  ];
   function potHtml(pot) {
     if (!pot) return '';
     const max = pot.goals[pot.goals.length - 1];
-    const next = pot.level < LEVELS.length ? `Next: ${LEVELS[pot.level]} at ${pot.goals[pot.level]}` : 'All help is unlocked';
-    const marks = pot.goals.map((goal, index) => `<span class="pot-mark${pot.level > index ? ' on' : ''}" style="left:${(goal / max) * 100}%" title="${LEVELS[index]}">${LEVELS[index].split(' ')[0]}</span>`).join('');
-    const shield = `${pot.shield ? '<span class="pill ok">🛡️ Shield ready</span> ' : ''}${pot.revive > 0 ? '<span class="pill ok">💚 Revive waiting</span> ' : ''}${pot.doubleVote ? '<span class="pill ok">⚖️ Double vote ready</span>' : ''}`;
-    return `<div class="pot-head"><strong>Team pot</strong><span>${pot.points} points</span></div>
+    const next = pot.level < LEVELS.length ? t('Next: {level} at {n}', { level: LEVELS[pot.level][1], n: pot.goals[pot.level] }) : t('All help is unlocked');
+    const marks = pot.goals.map((goal, index) => `<span class="pot-mark${pot.level > index ? ' on' : ''}" style="left:${(goal / max) * 100}%" title="${LEVELS[index][1]}">${icon(LEVELS[index][0])}</span>`).join('');
+    const pills = `${pot.revive > 0 ? `<span class="pill ok">${t('Revive waiting')}</span>` : ''}${pot.doubleVote ? `<span class="pill ok">${t('Double vote ready')}</span>` : ''}`;
+    return `<div class="pot-head"><strong>${t('Team pot')}</strong><span>${t('{n} points', { n: pot.points })}</span></div>
       <div class="pot-track"><div class="pot-fill" style="width:${Math.min(100, (pot.points / max) * 100)}%"></div>${marks}</div>
-      <div class="pot-next">${next} ${shield}</div>`;
+      <div class="pot-next"><span>${next}</span>${pills}</div>`;
   }
 
-  return { reveal, suspense, then, winner, duelIntro, duelRound, duelHtml, duelEffects, RPS, RPS_NAME, kill, banner, confetti, setupFullscreen, keepAwake, potHtml };
+  // ---- Hendelsene i spillet, like på elevens mobil, lærerskjermen og tavla.
+  // `once` spiller hver hendelse én gang. `memory` husker potten og hvem som var ute sist.
+  const SABOTAGE = {
+    time: ['clock', t('Sabotage! 10 seconds are gone.')],
+    freeze: ['freeze', t('Sabotage! Someone froze the tasks.')],
+    drain: ['drain', t('Sabotage! The shield lost 3 points.')],
+  };
+
+  function gameEffects({ state, killed, memory, live, once, avatarHtml, meId = null, sfx = () => {}, onKill = () => {} }) {
+    const { phase, result, pot, night, nightResult, shield } = state;
+    const byId = new Map(state.players.map((player) => [player.id, player]));
+    const nameOf = (id) => (byId.get(id) || {}).name;
+    const key = (text) => `${text}-${state.code}`;
+    const say = (id, sound, name, text) => once(key(id), () => { if (sound) sfx(sound); banner(text(), name); });
+
+    // Noen er tilbake i spillet
+    const out = new Set(state.players.filter((player) => player.eliminated).map((player) => player.id));
+    if (live && memory.out) {
+      const back = state.players.filter((player) => memory.out.has(player.id) && !out.has(player.id));
+      if (back.length) {
+        const names = list(back.map((player) => player.name));
+        sfx('revive');
+        banner(back.some((player) => player.id === meId) ? t('You are back in the game!') : back.length > 1 ? t('{names} are back!', { names }) : t('{names} is back!', { names }), 'heart');
+      }
+    }
+    memory.out = out;
+
+    for (const player of killed) {
+      once(key(`kill-${player.id}`), () => {
+        onKill(player);
+        sfx('kill');
+        kill({ avatar: avatarHtml(player), title: player.id === meId ? t('You were killed') : t('{name} was killed', { name: player.name }) });
+      });
+    }
+
+    if (['result', 'duel', 'over'].includes(phase) && result) {
+      once(key(`result-${result.round}`), () => {
+        const gone = result.eliminatedId ? byId.get(result.eliminatedId) : null;
+        const tied = state.players.filter((player) => (result.runoffIds || []).includes(player.id) && !player.eliminated);
+        suspense({ sound: () => sfx('drumroll') });
+        then(() => sfx(gone ? 'out' : 'tie'));
+        if (gone) reveal({ avatars: [avatarHtml(gone)], title: gone.id === meId ? t('You are out!') : t('{name} is out!', { name: gone.name }), text: t('Got the most votes ({n})', { n: result.counts[gone.id] }) });
+        else if (tied.length >= 2) reveal({ avatars: tied.map((player) => avatarHtml(player)), title: t('Tie!'), text: t('A runoff vote is next') });
+        else reveal({ avatars: [icon('tie')], title: t('Tie'), text: t('Nobody was voted out') });
+      });
+    }
+
+    // Nivåene i potten
+    const level = pot ? pot.level : 0;
+    const levels = [
+      ['clue', 'search', () => { const name = nameOf((state.clueIds || [])[0]); return name ? t('Clue! {name} is crew.', { name }) : t('Clue unlocked'); }],
+      ['level', 'clock', () => t('Extra time! 15 more seconds in every task round.')],
+      ['level', 'detective', () => t('Detective! At least one impostor is among: {names}.', { names: list((state.detectiveIds || []).map(nameOf).filter(Boolean)) })],
+      ['level', 'heart', () => t('Revive ready. The next crew member who goes out comes back.')],
+      ['level', 'vote', () => t('Vote reveal! Now you can see who voted for whom.')],
+      ['level', 'scale', () => t('Double vote ready. Crew votes count twice in the next vote.')],
+    ];
+    levels.slice(0, level).forEach(([sound, name, text], index) => {
+      if (index === 2 && !state.detectiveIds) return;
+      say(`level${index + 1}`, sound, name, text);
+    });
+
+    // Skjoldet og sabotasjene i oppgaverunden. Alle får vite hva som skjedde, aldri hvem som gjorde det.
+    if (phase === 'task' && state.task) {
+      const round = nightResult ? nightResult.night : state.task.night;
+      (state.task.sabotages || []).forEach((kind, index) => {
+        if (SABOTAGE[kind]) say(`sabotage-${round}-${index}`, 'tie', SABOTAGE[kind][0], () => SABOTAGE[kind][1]);
+      });
+      if (shield && shield.ready) say(`shield-ready-${round}`, 'shield', 'shield-check', () => t('The shield is ready! The next kill will fail.'));
+    }
+
+    // Kortene til impostorene brukes om natten
+    if (live && memory.pot && pot) {
+      if (phase === 'night' && memory.phase === 'night' && memory.pot.shield && !pot.shield) { sfx('kill'); banner(t('The shield was broken!'), 'shield'); }
+      if (pot.points < memory.pot.points) banner(t('Someone stole points from the pot!'), 'minus');
+    }
+    memory.pot = pot ? { shield: pot.shield, points: pot.points } : null;
+    memory.phase = phase;
+
+    if (phase === 'night') say(`night-${night.no}`, 'night', 'moon', () => t('Night falls'));
+    if (['ready', 'task', 'result'].includes(phase) && nightResult && !nightResult.killedId) {
+      if (nightResult.shielded) say(`shielded-${nightResult.night}`, 'shield', 'shield-check', () => t('The shield saved someone!'));
+      else say(`morning-${nightResult.night}`, 'morning', 'sun', () => t('Morning. Nobody was killed.'));
+    }
+    if (phase === 'voting') {
+      if (state.doubleRound) say(`double-${state.round}`, 'vote', 'scale', () => t('Double vote! Crew votes count twice.'));
+      else say(`vote-${state.round}`, null, 'vote', () => (state.inRunoff ? t('Runoff vote!') : t('Time to vote!')));
+    }
+
+    duelEffects({ state, once, keyPrefix: key(''), avatarHtml, sound: sfx });
+
+    if (phase === 'over') {
+      once(key('over'), () => {
+        const crew = state.winner === 'crew';
+        then(() => sfx(crew ? 'fanfare' : 'lose'));
+        confetti({ dark: !crew });
+        winner({ crew, title: crew ? t('The crew wins!') : t('The impostors win!'), text: crew ? t('All the impostors are out.') : t('The impostors fooled everyone!') });
+      });
+    }
+  }
+
+  // Hvem som ble drept i natt, som én linje. Tom når det ikke er noe å si.
+  function nightNote(state, killed) {
+    const quiet = Boolean(state.nightResult && !state.nightResult.killedId);
+    const quietText = !quiet ? '' : state.nightResult.shielded ? t('The shield saved someone last night.') : t('Nobody was killed last night.');
+    if (!killed.length) return quietText;
+    const names = list(killed.map((player) => player.name));
+    return `${killed.length > 1 ? t('{names} were killed.', { names }) : t('{names} was killed.', { names })} ${quietText}`.trim();
+  }
+
+  // Runden på skjermen følger nettene. Avstemmingene teller for seg selv i databasen, fordi en omstemning er en egen avstemning.
+  // En eldre database sender ikke roundNo.
+  const roundNo = (state) => state.roundNo || (state.nightResult && state.nightResult.night) || 0;
+
+  // To på samme mobil heter «Ola & Kari».
+  const isPair = (player) => / & /.test(player.name);
+  function joinedText(players) {
+    const pairs = players.filter(isPair).length;
+    return pairs ? t('{n} teams, {p} pupils', { n: players.length, p: players.length + pairs }) : t('{n} joined', { n: players.length });
+  }
+
+  return { reveal, suspense, then, winner, duelHtml, RPS_NAME, kill, banner, confetti, setupFullscreen, keepAwake, potHtml, shieldHtml, gameEffects, nightNote, roundNo, isPair, joinedText, SABOTAGE };
 })();

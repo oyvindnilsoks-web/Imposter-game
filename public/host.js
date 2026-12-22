@@ -3,6 +3,8 @@
   const api = window.ImposterApi;
   const fx = window.ImposterFx;
   const snd = window.ImposterSound;
+  const { t, list } = window.ImposterI18n;
+  const { icon } = window.ImposterIcons;
   const $ = (id) => document.getElementById(id);
 
   let state = null;
@@ -19,8 +21,7 @@
   let closing = false;
   let picker = { open: false, shown: false, random: false, draft: new Set() }; // impostor-dialogen, skjult til læreren trykker Show
   let reviver = { open: false, target: null }; // dialogen for hvem som kommer tilbake
-  let lastPot = null; // potten sist, for å se at noe blir ødelagt
-  let lastOut = null; // hvem som var ute sist, for å se at noen kommer tilbake
+  let memory = {}; // det effektene trenger å huske fra forrige tilstand (potten og hvem som var ute)
   let killer = { open: false, target: null }; // dialogen for hvem som ble drept
   const seen = new Set();
   let pendingSeen = [];
@@ -38,6 +39,7 @@
     state = null;
     photos = {};
     lastKey = '';
+    memory = {};
     closePicker();
     closeKiller();
     closeReviver();
@@ -63,8 +65,7 @@
     toastTimer = setTimeout(() => { el.hidden = true; }, 3500);
   }
 
-  function setHero(color, eyebrow, title, sub) {
-    $('hero').className = `hero ${color}`;
+  function setHero(eyebrow, title, sub) {
     $('hero-eyebrow').textContent = eyebrow;
     $('hero-title').textContent = title;
     $('hero-sub').textContent = sub;
@@ -73,7 +74,8 @@
   function showCreate(error = '') {
     $('screen-create').hidden = false;
     $('screen-game').hidden = true;
-    setHero('', 'Teacher view', 'Create a game', 'Students scan a QR code to join.');
+    $('steps').hidden = true;
+    setHero(t('Teacher view'), t('Create a game'), t('Students scan a QR code to join.'));
     $('setup-warn').hidden = api.isReady;
     $('create-btn').disabled = !api.isReady;
     $('create-error').textContent = error;
@@ -83,7 +85,7 @@
     const qr = window.qrcode(0, 'M');
     qr.addData(url);
     qr.make();
-    return qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true }).replace('fill="black"', 'fill="#3A211B"');
+    return qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true }).replace('fill="black"', 'fill="#1d1d1f"');
   }
 
   async function act(fn) {
@@ -125,31 +127,30 @@
     if (!player.connected && state.phase === 'lobby') classes.push('offline');
 
     let bar = '';
-    let pill = '';
+    const pills = [];
+    const pill = (cls, text, name) => pills.push(`<span class="pill ${cls}">${name ? icon(name) : ''}${text}</span>`);
     if (state.phase === 'result' && result && player.id in result.counts) {
-      const max = Math.max(1, ...Object.values(result.counts));
-      bar = `<div class="bar" style="width:${(result.counts[player.id] / max) * 100}%"></div>`;
-      const out = player.id === result.eliminatedId;
-      pill = `<span class="pill${out ? ' out' : ' soft'}">${result.counts[player.id]} ${result.counts[player.id] === 1 ? 'vote' : 'votes'}</span>`;
+      const n = result.counts[player.id];
+      bar = `<div class="bar" style="width:${(n / Math.max(1, ...Object.values(result.counts))) * 100}%"></div>`;
+      pill(player.id === result.eliminatedId ? 'out' : 'soft', n === 1 ? t('{n} vote', { n }) : t('{n} votes', { n }));
     } else if (player.eliminated) {
-      pill = '<span class="pill out">Out</span>';
+      pill('out', t('Out'));
     } else if (state.phase === 'voting') {
-      pill = player.voted ? '<span class="pill ok">✓ Voted</span>' : '<span class="pill soft">Thinking…</span>';
+      if (player.voted) pill('ok', t('Voted'), 'check');
+      else pill('soft', t('Thinking …'));
     } else if (state.phase === 'task') {
-      pill = `<span class="pill ${player.taskOpen ? 'sus' : 'soft'}">${player.taskOpen ? '✏️ Working' : '⏸ Idle'} · ${player.taskCount || 0}</span>`;
+      pill(player.taskOpen ? 'info' : 'soft', `${player.taskOpen ? t('Working') : t('Waiting')} · ${player.taskCount || 0}`);
     } else if (!player.connected) {
-      pill = '<span class="pill soft">Offline</span>';
+      pill('soft', t('Offline'));
     }
-    if (impostor) pill += '<span class="pill imp">🎭 Impostor</span>';
-    else if (!player.eliminated && (state.clueIds || []).includes(player.id)) pill += '<span class="pill ok">✅ Crew</span>';
-    else if (!player.eliminated && (state.detectiveIds || []).includes(player.id)) pill += '<span class="pill sus">🕵️ Suspect</span>';
+    if (impostor) pill('imp', t('Impostor'), 'mask');
+    else if (!player.eliminated && (state.clueIds || []).includes(player.id)) pill('ok', t('Crew'), 'check');
+    else if (!player.eliminated && (state.detectiveIds || []).includes(player.id)) pill('sus', t('Suspect'), 'detective');
 
-    const inner = `${bar}
-      <div class="num">${String(index + 1).padStart(2, '0')}</div>
+    const remove = state.phase === 'lobby' ? `<button type="button" class="remove-btn" data-remove="${esc(player.id)}" aria-label="${esc(t('Remove {name}', { name: player.name }))}">${icon('x')}</button>` : '';
+    return `<li class="${classes.join(' ')}" style="--i:${index}">${bar}
       <div class="avatar">${avatarHtml(player)}</div>
-      <div class="name"><span class="t">${esc(player.name)}</span>${votersOf(player)}</div>${pill}${state.phase === 'lobby' ? `<button type="button" class="remove-btn" data-remove="${esc(player.id)}" aria-label="Remove ${esc(player.name)}">✕</button>` : ''}`;
-
-    return `<li class="${classes.join(' ')}" style="--i:${index}">${inner}</li>`;
+      <div class="name"><span class="t">${esc(player.name)}</span>${pills.length ? `<span class="pills">${pills.join('')}</span>` : ''}${votersOf(player)}</div>${remove}</li>`;
   }
 
   // Effekter når noe skjer live (på tavla). Første tegning, for eksempel etter en omlasting, spilles ikke av.
@@ -161,65 +162,6 @@
     if (effectsReady) play();
   }
 
-  function playEffects(killed) {
-    const { phase, result } = state;
-    const byId = new Map(state.players.map((player) => [player.id, player]));
-
-    for (const player of killed) {
-      once(`kill-${state.code}-${player.id}`, () => snd.sfx('kill') || fx.kill({ avatar: avatarHtml(player), title: `${player.name} was killed` }));
-    }
-    if ((phase === 'result' || phase === 'duel' || phase === 'over') && result) {
-      once(`result-${state.code}-${result.round}`, () => {
-        const out = result.eliminatedId ? byId.get(result.eliminatedId) : null;
-        const tied = state.players.filter((player) => (result.runoffIds || []).includes(player.id) && !player.eliminated);
-        fx.suspense({ sound: () => snd.sfx('drumroll') });
-        fx.then(() => snd.sfx(out ? 'out' : 'tie'));
-        if (out) fx.reveal({ avatars: [avatarHtml(out)], title: `${out.name} is out!`, text: `Got the most votes (${result.counts[out.id]})` });
-        else if (tied.length >= 2) fx.reveal({ avatars: tied.map((player) => avatarHtml(player)), title: 'Tie!', text: 'A runoff vote is next' });
-        else fx.reveal({ avatars: ['🤝'], title: 'Tie', text: 'Nobody was voted out' });
-      });
-    }
-    const pot = state.pot;
-    const names = (ids) => (ids || []).map((id) => (byId.get(id) || {}).name).filter(Boolean).join(', ');
-    const LEVEL_TEXT = {
-      1: () => { const clue = byId.get((state.clueIds || [])[0]); return clue ? `🔎 Clue! ${clue.name} is crew.` : '🔎 Clue unlocked'; },
-      2: () => '🛡️ Shield ready. The next kill will fail.',
-      3: () => `🕵️ Detective! At least one impostor is among: ${names(state.detectiveIds)}.`,
-      4: () => '💚 Revive ready. The next crew member who goes out comes back.',
-      5: () => '🗳️ Vote reveal! Now you can see who voted for whom.',
-      6: () => '⚖️ Double vote ready. Crew votes count twice in the next vote.',
-    };
-    for (let level = 1; pot && level <= pot.level && level <= 6; level++) {
-      if (level === 3 && !state.detectiveIds) continue;
-      once(`level${level}-${state.code}`, () => { snd.sfx(level === 1 ? 'clue' : 'level'); fx.banner(LEVEL_TEXT[level]()); });
-    }
-    // Noen har ødelagt noe fra potten
-    if (lastPot && pot) {
-      if (lastPot.shield && !pot.shield && !(state.nightResult && state.nightResult.shielded)) { snd.sfx('kill'); fx.banner('💥 The shield was broken!'); }
-      if (pot.points < lastPot.points) fx.banner('🕳️ Someone stole points from the pot!');
-    }
-    lastPot = pot ? { shield: pot.shield, points: pot.points } : null;
-    if (phase === 'voting' && state.doubleRound) once(`double-${state.code}-${state.round}`, () => { snd.sfx('vote'); fx.banner('⚖️ Double vote! Crew votes count twice.'); });
-    if (['ready', 'task', 'result'].includes(phase) && state.nightResult && state.nightResult.shielded) {
-      once(`shield-${state.code}-${state.nightResult.night}`, () => snd.sfx('shield') || fx.banner('🛡️ The shield saved someone!'));
-    }
-    if (phase === 'night') once(`night-${state.code}-${state.night.no}`, () => snd.sfx('night') || fx.banner('🌙 Night falls'));
-    if (['ready', 'task', 'result'].includes(phase) && state.nightResult && !state.nightResult.killedId && !state.nightResult.shielded) {
-      once(`morning-${state.code}-${state.nightResult.night}`, () => snd.sfx('morning') || fx.banner('☀️ Morning. Nobody was killed.'));
-    }
-    if (phase === 'task' && state.nightResult && state.nightResult.killedId) {
-      const gone = state.players.find((player) => player.id === state.nightResult.killedId);
-      once(`killed-${state.code}-${state.nightResult.night}`, () => snd.sfx('kill') || fx.banner(`💀 ${gone ? gone.name : 'Someone'} was killed in the night.`));
-    }
-    fx.duelEffects({ state, once, keyPrefix: `${state.code}-`, avatarHtml, sound: (name) => snd.sfx(name) });
-    if (phase === 'over') once(`over-${state.code}`, () => {
-      const crew = state.winner === 'crew';
-      fx.then(() => snd.sfx(crew ? 'fanfare' : 'lose'));
-      fx.confetti({ dark: !crew });
-      fx.winner({ crew, title: crew ? 'The crew wins!' : 'The impostors win!', text: crew ? 'All the impostors are out.' : 'The impostors fooled everyone!' });
-    });
-  }
-
   function render() {
     if (!state || !info) return;
     // Ny runde med de samme spillerne: effektene og inngangsanimasjonene starter på nytt.
@@ -227,8 +169,7 @@
       series = state.series;
       played.clear();
       seen.clear();
-      lastOut = null;
-      lastPot = null;
+      memory = {};
     }
     pendingSeen = [];
     $('screen-create').hidden = true;
@@ -249,40 +190,25 @@
     const enoughToStart = state.players.length >= state.minPlayers;
     const canVote = state.activeCount >= 2 && (phase !== 'ready' || validPick);
 
-    // Header
-    if (phase === 'lobby') setHero('', `Game ${state.code}`, 'Lobby', 'Waiting for students to scan the QR code.');
-    else if (phase === 'ready') setHero('', `Game ${state.code}`, 'The game is on', 'Pick the impostors in secret, then open the vote.');
-    else if (phase === 'night') setHero('night', `Game ${state.code}`, 'Night', 'The impostors are choosing.');
-    else if (phase === 'task') setHero('orange', `Game ${state.code}`, 'Task round', 'The crew solves tasks on their phones.');
-    else if (phase === 'voting') setHero('orange', `Game ${state.code}`, state.inRunoff ? `Round ${round} · Runoff` : `Round ${round}`, 'The vote is open.');
-    else if (phase === 'result') setHero(result.eliminatedId ? 'sage' : 'orange', `Game ${state.code}`, `Round ${round}`, 'Result');
-    else if (phase === 'duel') setHero('orange', `Game ${state.code}`, '⚔️ Duel!', 'Rock, paper, scissors. First to 3 wins.');
-    else if (phase === 'over') setHero(crewWon ? 'sage' : 'orange', `Game ${state.code}`, crewWon ? 'Crew wins!' : 'Impostors win!', 'The game is over.');
-    else setHero('', `Game ${state.code}`, 'The game has ended', 'Thanks for playing!');
+    const game = t('Game {code}', { code: state.code });
+    const roundText = `${game} · ${t('Round {n}', { n: fx.roundNo(state) || 1 })}`;
+    if (phase === 'lobby') setHero(game, t('Lobby'), t('Waiting for students to scan the QR code.'));
+    else if (phase === 'ready') setHero(game, t('The game is on'), validPick ? t('Check your role. Keep it secret.') : t('Pick the impostors in secret.'));
+    else if (phase === 'night') setHero(roundText, t('Night'), t('The impostors are choosing.'));
+    else if (phase === 'task') setHero(roundText, t('Task round'), t('The class solves tasks on their phones.'));
+    else if (phase === 'voting') setHero(roundText, state.inRunoff ? t('Runoff vote') : t('Talk & vote'), t('The vote is open.'));
+    else if (phase === 'result') setHero(roundText, t('Result'), '');
+    else if (phase === 'duel') setHero(game, t('Duel!'), t('Rock, paper, scissors. First to 3 wins!'));
+    else if (phase === 'over') setHero(game, crewWon ? t('Crew wins!') : t('Impostors win!'), t('The game is over.'));
+    else setHero(game, t('The game has ended'), t('Thanks for playing!'));
 
     // Hvem som er drept før denne avstemmingen
     const killed = state.players.filter((player) => (state.killedIds || []).includes(player.id));
-    const quietNight = Boolean(state.nightResult && !state.nightResult.killedId);
-    const quietText = state.nightResult && state.nightResult.shielded ? '🛡️ The shield saved someone last night.' : '☀️ Nobody was killed last night.';
-    $('kill-note').hidden = !(killed.length || quietNight) || !['ready', 'voting', 'result'].includes(phase);
-    if (killed.length) {
-      const names = killed.map((player) => player.name);
-      const who = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
-      $('kill-note').textContent = `💀 ${who} ${names.length > 1 ? 'were' : 'was'} killed.${quietNight ? ` ${quietText}` : ''}`;
-    } else if (quietNight) {
-      $('kill-note').textContent = quietText;
-    }
-    // Noen er tilbake i spillet
-    const outNow = new Set(state.players.filter((player) => player.eliminated).map((player) => player.id));
-    if (effectsReady && lastOut) {
-      const back = state.players.filter((player) => lastOut.has(player.id) && !outNow.has(player.id));
-      if (back.length) {
-        snd.sfx('revive');
-        fx.banner(`💚 ${back.map((player) => player.name).join(' and ')} ${back.length > 1 ? 'are' : 'is'} back!`);
-      }
-    }
-    lastOut = outNow;
-    playEffects(killed);
+    const note = ['ready', 'task', 'voting', 'result'].includes(phase) ? fx.nightNote(state, killed) : '';
+    $('kill-note').hidden = !note;
+    $('kill-note').textContent = note;
+    $('kill-note').classList.toggle('calm', !killed.length);
+    fx.gameEffects({ state, killed, memory, live: effectsReady, once, avatarHtml, sfx: (name) => snd.sfx(name) });
 
     // Musikk følger fasen. Lyder ved fasebytte spilles bare live, ikke ved omlasting.
     snd.setMood({ lobby: 'day', ready: 'day', result: 'day', task: 'day', night: 'night', voting: 'vote', duel: 'vote', over: state.winner === 'crew' ? 'win' : 'lose' }[phase] || null);
@@ -291,6 +217,7 @@
       if (lastPhase === 'lobby' && phase === 'ready') snd.sfx('start');
       if (lastPhase !== 'voting' && phase === 'voting') snd.sfx('vote');
     }
+    if (lastPhase !== phase) $('more-box').open = false;
     lastPhase = phase;
     lastCount = state.players.length;
 
@@ -298,54 +225,50 @@
     $('qr-block').hidden = phase !== 'lobby';
     $('qr-img').innerHTML = info.qr;
     $('qr-code').textContent = info.code;
-    $('qr-url').textContent = info.joinUrl;
+    $('qr-url').textContent = `${location.host}/?code=${info.code}`;
 
     // Tavlevisning: læreren kan styre fra mobil eller PC og vise spillet på prosjektoren uten knappene.
-    const boardUrl = `${location.origin}/board?code=${info.code}`;
+    const boardUrl = `${location.origin}/board?code=${info.code}&lang=${window.ImposterI18n.lang}`;
     $('board-link').hidden = phase === 'ended';
     $('board-link').href = boardUrl;
-    $('board-url').textContent = boardUrl.replace(/^https?:\/\//, '');
+    $('board-url').textContent = `${location.host}/board?code=${info.code}`;
 
     // Det felles potten
     const showPot = Boolean(state.pot) && ['ready', 'night', 'task', 'voting', 'result'].includes(phase);
     $('pot').hidden = !showPot;
-    $('pot').innerHTML = showPot ? fx.potHtml(state.pot) : '';
+    $('pot').innerHTML = showPot ? fx.shieldHtml(state) + fx.potHtml(state.pot) : '';
 
     // Resultat og vinner
     $('result-banner').hidden = phase !== 'result' && phase !== 'over' && phase !== 'night' && phase !== 'task';
-    $('result-banner').classList.toggle('night-banner', phase === 'night');
+    $('banner-clock').hidden = phase !== 'night' && phase !== 'task';
     if (phase === 'task') {
-      $('banner-avatar').textContent = '🧩';
-      $('banner-title').textContent = 'Task round';
-      tickTask();
+      $('banner-avatar').innerHTML = icon('pencil');
+      $('banner-title').textContent = '';
+      $('banner-text').textContent = '';
+      tickClock();
     } else if (phase === 'night') {
-      $('banner-avatar').textContent = '🌙';
-      $('banner-title').textContent = 'Night';
-      tickNight();
+      $('banner-avatar').innerHTML = icon('moon');
+      $('banner-title').textContent = '';
+      $('banner-text').textContent = '';
+      tickClock();
     } else if (phase === 'result') {
       const out = result.eliminatedId ? byId.get(result.eliminatedId) : null;
-      $('banner-avatar').innerHTML = out ? avatarHtml(out) : '🤝';
-      if (out) {
-        $('banner-title').textContent = `${out.name} is out!`;
-        $('banner-text').textContent = `Got the most votes (${result.counts[out.id]}) and is crossed out.`;
-      } else if (tied.length) {
-        $('banner-title').textContent = 'Tie!';
-        $('banner-text').textContent = `Next: a runoff vote between ${tied.map((player) => player.name).join(' and ')}.`;
-      } else {
-        $('banner-title').textContent = 'Tie';
-        $('banner-text').textContent = 'Nobody was voted out this round.';
-      }
+      $('banner-avatar').innerHTML = out ? avatarHtml(out) : icon('tie');
+      $('banner-title').textContent = out ? t('{name} is out!', { name: out.name }) : tied.length ? t('Tie!') : t('Tie');
+      $('banner-text').textContent = out ? t('Got the most votes ({n})', { n: result.counts[out.id] })
+        : tied.length ? t('Next: a runoff vote between {names}.', { names: list(tied.map((player) => player.name)) })
+          : t('Nobody was voted out this round.');
     } else if (phase === 'over') {
-      $('banner-avatar').textContent = crewWon ? '🏆' : '🕵️';
-      $('banner-title').textContent = crewWon ? 'The crew wins!' : 'The impostors win!';
-      $('banner-text').textContent = crewWon ? 'All the impostors are out.' : 'The impostors have taken over.';
+      $('banner-avatar').innerHTML = icon(crewWon ? 'trophy' : 'mask');
+      $('banner-title').textContent = crewWon ? t('The crew wins!') : t('The impostors win!');
+      $('banner-text').textContent = crewWon ? t('All the impostors are out.') : t('The impostors have taken over.');
     }
 
     // Duellen
     $('duel-box').hidden = phase !== 'duel';
     if (phase === 'duel') {
       const fresh = !$('duel-box').querySelector('.duel-arena');
-      $('duel-box').innerHTML = `<div class="section-title">One against one</div>${fx.duelHtml(state, avatarHtml, { calm: !fresh })}`;
+      $('duel-box').innerHTML = `${fx.duelHtml(state, avatarHtml, { calm: !fresh })}`;
     } else {
       $('duel-box').innerHTML = '';
     }
@@ -353,15 +276,14 @@
     // Fremdrift under avstemming
     $('vote-progress').hidden = phase !== 'voting';
     if (phase === 'voting') {
-      $('vote-progress-text').textContent = `${state.voteCount} of ${state.activeCount} have voted`;
+      $('vote-progress-text').textContent = t('{n} of {total} have voted.', { n: state.voteCount, total: state.activeCount });
       $('vote-progress-bar').style.width = `${state.activeCount ? (state.voteCount / state.activeCount) * 100 : 0}%`;
     }
 
     // Spillerliste
-    $('list-title').textContent = 'Players';
     $('list-count').textContent = phase === 'lobby' || phase === 'ready'
-      ? `${state.players.length} joined`
-      : `${state.activeCount} left of ${state.players.length}`;
+      ? fx.joinedText(state.players)
+      : t('{n} left of {total}', { n: state.activeCount, total: state.players.length });
     // De som er igjen ligger øverst, de som er ute nederst (ellers i den rekkefølgen de ble med).
     const ordered = [...state.players].sort((a, b) => Number(a.eliminated) - Number(b.eliminated));
     $('players').innerHTML = ordered
@@ -372,35 +294,33 @@
     const finished = phase === 'ended' || phase === 'over';
     $('start-btn').hidden = phase !== 'lobby';
     $('start-btn').disabled = !enoughToStart;
-    $('vote-btn').hidden = phase !== 'ready' && phase !== 'result' && phase !== 'task';
-    $('vote-btn').textContent = phase === 'task' ? 'Skip to the vote' : tied.length && phase === 'result' ? 'Start runoff vote' : `Start round ${round + 1} vote`;
+    const runoff = phase === 'result' && tied.length >= 2;
+    const nightReady = state.activeCount >= 3 && !runoff && (phase === 'result' || (phase === 'ready' && validPick));
+    const voteReady = canVote && !nightReady && ['ready', 'result'].includes(phase);
+    $('vote-btn').hidden = !voteReady;
+    $('vote-btn').textContent = runoff ? t('Vote again, tied players only') : t('Start vote');
+    $('night-btn').textContent = t('Start round {n}', { n: fx.roundNo(state) + 1 });
+    $('night-btn').disabled = !nightReady;
     $('grade-pick').hidden = phase !== 'lobby' && phase !== 'ready';
     for (const chip of $('grade-pick').querySelectorAll('[data-grade]')) chip.classList.toggle('on', Number(chip.dataset.grade) === state.grade);
     $('vote-btn').disabled = !canVote;
     $('close-btn').hidden = phase !== 'voting';
     $('duel-random-btn').hidden = phase !== 'duel';
     $('imp-btn').hidden = phase !== 'ready';
-    $('imp-btn').textContent = validPick ? 'Change impostors' : 'Pick impostors';
+    $('imp-btn').textContent = validPick ? t('Change impostors') : t('Pick impostors');
     $('imp-btn').classList.toggle('secondary', validPick);
-    const nightReady = state.activeCount >= 3 && (phase === 'result' || (phase === 'ready' && validPick));
-    $('night-start').hidden = !nightReady;
+    $('night-btn').hidden = !nightReady;
+    $('night-secs-row').hidden = !nightReady;
+    // Vil læreren videre med en gang, kan natten eller resten av oppgavetiden hoppes over.
+    $('skip-btn').hidden = !(phase === 'task' || (nightReady && canVote));
     $('night-end-btn').hidden = phase !== 'night';
     $('revive-btn').hidden = !(['ready', 'result', 'duel', 'over'].includes(phase) && state.players.some((player) => player.eliminated));
     $('kill-btn').hidden = !((phase === 'ready' && validPick) || phase === 'result');
     $('end-btn').hidden = finished || phase === 'night' || phase === 'task';
-    $('more-box').hidden = ['kill-btn', 'revive-btn', 'end-btn'].every((id) => $(id).hidden);
+    $('more-box').hidden = ['kill-btn', 'revive-btn', 'end-btn', 'night-end-btn', 'close-btn', 'skip-btn'].every((id) => $(id).hidden);
     $('again-btn').hidden = !finished;
     $('new-btn').hidden = !finished;
 
-    // Neste steg: én knapp lyser, så læreren alltid ser hva som er lurt å trykke på
-    let nextId = null;
-    if (phase === 'lobby') nextId = 'start-btn';
-    else if (phase === 'ready') nextId = validPick ? (nightReady ? 'night-btn' : 'vote-btn') : 'imp-btn';
-    else if (phase === 'result') nextId = canVote ? (nightReady ? 'night-btn' : 'vote-btn') : 'end-btn';
-    else if (finished) nextId = 'again-btn';
-    // Når natten er neste steg, er avstemningen et alternativ og skal ikke rope like høyt
-    $('vote-btn').classList.toggle('secondary', nextId !== 'vote-btn' && phase !== 'task');
-    for (const id of ['start-btn', 'imp-btn', 'night-btn', 'vote-btn', 'again-btn']) $(id).classList.toggle('next-step', id === nextId);
     const step = { lobby: 'lobby', ready: validPick ? 'night' : 'pick', night: 'night', task: 'task', voting: 'vote', result: 'result', duel: 'result', over: 'result', ended: 'result' }[phase];
     for (const li of $('steps').children) {
       li.classList.toggle('on', li.dataset.step === step);
@@ -408,16 +328,17 @@
     $('steps').hidden = finished;
 
     let hint = '';
-    if (phase === 'lobby' && !enoughToStart) hint = `You need at least ${state.minPlayers} players to start (${state.players.length}/${state.minPlayers}).`;
-    else if (phase === 'ready') {
-      hint = validPick
-        ? `✅ ${impostorIds.length} ${impostorIds.length === 1 ? 'impostor' : 'impostors'} saved. You can see them here, and impostors see their role on their own phone. Next: start the night, or open the vote.`
-        : 'Pick the impostors first. Nobody else will see them.';
-    } else if (phase === 'task') hint = 'Now: everyone solves tasks on their phones. The vote starts by itself when the time is up. You can skip to the vote.';
-    else if (phase === 'night') hint = 'Everyone else keeps quiet. The night ends when most impostors agree, or when the time is up. If they do not agree, nobody is killed.';
-    else if (phase === 'voting') hint = 'Now: everyone votes on their phones. It closes by itself when everyone has voted.';
-    else if (phase === 'duel') hint = 'The two players choose on their phones. Show the board so everyone can watch! If a phone is off, use the random button.';
-    else if (phase === 'result' && !canVote) hint = 'Not enough players are left for another vote.';
+    if (phase === 'lobby' && !enoughToStart) hint = t('You need at least {n} players to start. {have} joined.', { n: state.minPlayers, have: state.players.length });
+    else if (phase === 'ready' && validPick) hint = t('Ask everyone to check their role in secret. Then start the round.');
+    else if (phase === 'task') hint = t('Everyone works on their phone. The vote opens automatically.');
+    else if (phase === 'night') hint = t('Keep quiet. Tasks start when the impostors agree or time runs out.');
+    else if (phase === 'voting') hint = state.inRunoff
+      ? t('Vote again. Choose only from the tied players.')
+      : t('Ask pairs to use the sentence on the board. Then vote. The vote closes automatically.');
+    else if (runoff) hint = t('Tie! Vote again before the next round.');
+    else if (phase === 'result' && nightReady) hint = t('Read the result together. Start the next round when everyone is ready.');
+    else if (phase === 'duel') hint = t('The two players choose on their phones. Show the board so everyone can watch. If a phone is off, use the random button.');
+    else if (phase === 'result' && !canVote) hint = t('Not enough players are left for another vote.');
     $('action-hint').textContent = hint;
 
     effectsReady = true;
@@ -425,26 +346,21 @@
     pendingSeen = [];
   }
 
-  // Nedtellingen går for seg selv. Når tiden er ute, avslutter vi natten (databasen gjør det også selv).
-  function tickNight() {
-    if (!state || state.phase !== 'night') return;
-    const left = Math.max(0, Math.ceil((nightEnd - Date.now()) / 1000));
-    $('banner-text').textContent = `The impostors are choosing. ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
-    if (left === 0 && !closing) {
+  // Nedtellingen går for seg selv. Når tiden er ute, går spillet videre (databasen gjør det også selv).
+  function tickClock() {
+    if (!state || !['night', 'task'].includes(state.phase)) return;
+    const left = Math.max(0, Math.ceil(((state.phase === 'night' ? nightEnd : taskEnd) - Date.now()) / 1000));
+    $('banner-clock').textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    $('banner-clock').classList.toggle('low', left <= 10);
+    if (left > 0) return;
+    if (state.phase === 'task') {
+      if (watcher) watcher.refresh();
+    } else if (!closing) {
       closing = true;
       act('imposter_close_night').finally(() => { closing = false; });
     }
   }
-  setInterval(tickNight, 500);
-
-  // Nedtelling i oppgaverunden. Databasen åpner avstemmingen selv når tiden er ute.
-  function tickTask() {
-    if (!state || state.phase !== 'task') return;
-    const left = Math.max(0, Math.ceil((taskEnd - Date.now()) / 1000));
-    $('banner-text').textContent = `The crew is solving tasks. ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
-    if (left === 0 && watcher) watcher.refresh();
-  }
-  setInterval(tickTask, 500);
+  setInterval(tickClock, 500);
 
   $('grade-pick').addEventListener('click', async (event) => {
     const chip = event.target.closest('[data-grade]');
@@ -479,7 +395,7 @@
         }
         if (next.task) {
           taskEnd = Date.now() + next.task.endsIn * 1000;
-          next = { ...next, task: { kind: next.task.kind } };
+          next = { ...next, task: { kind: next.task.kind, night: next.task.night, sabotages: next.task.sabotages } };
         }
         if (next.voteEndsIn != null) {
           taskEnd = Date.now() + next.voteEndsIn * 1000;
@@ -499,13 +415,14 @@
       },
       onGone() {
         clearCreds();
-        showCreate('That game is gone. You can create a new one.');
+        showCreate(t('That game is gone. You can create a new one.'));
       },
     });
   }
 
   function adopt(code, secret) {
-    const joinUrl = `${location.origin}/?code=${code}`;
+    // Språket følger med i QR-koden, så elevene får samme språk som læreren. De kan bytte selv.
+    const joinUrl = `${location.origin}/?code=${code}&lang=${window.ImposterI18n.lang}`;
     info = { code, secret, joinUrl, qr: makeQr(joinUrl) };
     saveCreds();
     follow();
@@ -543,7 +460,7 @@
       return `<li><button type="button" class="row pick${marked ? ' imp' : ''}" style="--i:${index}" data-id="${esc(player.id)}" tabindex="${picker.shown ? 0 : -1}">
         <div class="avatar">${avatarHtml(player)}</div>
         <div class="name"><span class="t">${esc(player.name)}</span></div>
-        ${marked ? '<span class="pill imp">🎭 Impostor</span>' : ''}</button></li>`;
+        ${marked ? `<span class="pill imp">${icon('mask')}${t('Impostor')}</span>` : ''}</button></li>`;
     }).join('');
     const count = picker.draft.size;
     // Tilfeldig trekning: 1 til 4, men alltid færre impostorer enn crew.
@@ -553,11 +470,11 @@
       return `<button type="button" class="chip${on ? ' on' : ''}" data-n="${n}" ${ok ? '' : 'disabled'}>${n}</button>`;
     }).join('');
     if (!picker.shown && picker.random && validDraft()) {
-      $('imp-hint').textContent = `${count} random ${count === 1 ? 'impostor' : 'impostors'} picked. Tap Save, or pick again.`;
+      $('imp-hint').textContent = t('{n} picked at random. Tap Save, or pick again.', { n: count });
     } else if (!picker.shown) $('imp-hint').textContent = '';
-    else if (count === 0) $('imp-hint').textContent = 'Tap the players who are the impostors.';
-    else if (validDraft()) $('imp-hint').textContent = `${count} picked. Tap Save when you are done.`;
-    else $('imp-hint').textContent = 'There must be more crew than impostors.';
+    else if (count === 0) $('imp-hint').textContent = t('Tap the players who are the impostors.');
+    else if (validDraft()) $('imp-hint').textContent = t('{n} picked. Tap Save when you are done.', { n: count });
+    else $('imp-hint').textContent = t('There must be more crew than impostors.');
     $('imp-save').disabled = !(picker.shown || picker.random) || !validDraft();
   }
 
@@ -630,7 +547,7 @@
       .map((player, index) => `<li><button type="button" class="row pick${killer.target === player.id ? ' imp' : ''}" style="--i:${index}" data-id="${esc(player.id)}">
         <div class="avatar">${avatarHtml(player)}</div>
         <div class="name"><span class="t">${esc(player.name)}</span></div>
-        ${killer.target === player.id ? '<span class="pill imp">💀 Killed</span>' : ''}</button></li>`)
+        ${killer.target === player.id ? `<span class="pill imp">${t('Killed')}</span>` : ''}</button></li>`)
       .join('');
     $('kill-confirm').disabled = !killer.target;
   }
@@ -654,7 +571,7 @@
       .map((player, index) => `<li><button type="button" class="row pick${reviver.target === player.id ? ' imp' : ''}" style="--i:${index}" data-id="${esc(player.id)}">
         <div class="avatar">${avatarHtml(player)}</div>
         <div class="name"><span class="t">${esc(player.name)}</span></div>
-        ${reviver.target === player.id ? '<span class="pill ok">💚 Back</span>' : ''}</button></li>`)
+        ${reviver.target === player.id ? `<span class="pill ok">${icon('check')}</span>` : ''}</button></li>`)
       .join('');
     $('revive-confirm').disabled = !reviver.target;
   }
@@ -713,7 +630,7 @@
     const button = event.target.closest('[data-remove]');
     if (!button || !state) return;
     const player = state.players.find((p) => p.id === button.dataset.remove);
-    if (!player || !confirm(`Remove ${player.name} from the game?`)) return;
+    if (!player || !confirm(t('Remove {name} from the game?', { name: player.name }))) return;
     try {
       await api.rpc('imposter_remove_player', { p_code: info.code, p_host_secret: info.secret, p_player: player.id });
     } catch (error) {
@@ -722,8 +639,16 @@
     if (watcher) watcher.refresh();
   });
 
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    closePicker();
+    closeKiller();
+    closeReviver();
+  });
+
   $('start-btn').addEventListener('click', () => act('imposter_start_game'));
   $('vote-btn').addEventListener('click', () => act('imposter_start_vote'));
+  $('skip-btn').addEventListener('click', () => act('imposter_start_vote'));
   $('close-btn').addEventListener('click', () => act('imposter_close_vote'));
   $('duel-random-btn').addEventListener('click', () => act('imposter_duel_random'));
   $('night-btn').addEventListener('click', async () => {
@@ -736,7 +661,7 @@
   });
   $('night-end-btn').addEventListener('click', () => act('imposter_close_night'));
   $('end-btn').addEventListener('click', () => {
-    if (confirm('End the game for everyone?')) act('imposter_end_game');
+    if (confirm(t('End the game for everyone?'))) act('imposter_end_game');
   });
   $('again-btn').addEventListener('click', () => act('imposter_new_round'));
   $('new-btn').addEventListener('click', () => {
@@ -745,6 +670,7 @@
   });
 
   fx.setupFullscreen($('fs-btn'));
+  window.ImposterI18n.setupButton($('lang-btn'));
   snd.setupButton($('snd-btn'));
   fx.keepAwake();
   showCreate();

@@ -151,6 +151,14 @@ create table if not exists imposter_tasks (
 
 -- How many tasks each player has answered in the task round. Everybody, impostors too, so the board
 -- can show who is working without showing roles.
+alter table imposter_players add column if not exists sabotaged boolean not null default false;
+
+-- The shield of the round: the crew needs round_goal right answers in the task round. Then the next kill fails.
+-- sabotages lists what the impostors have done in this task round (never who), and nobody can answer until freeze_until.
+alter table imposter_games add column if not exists round_points integer not null default 0;
+alter table imposter_games add column if not exists round_goal integer not null default 0;
+alter table imposter_games add column if not exists sabotages text[] not null default '{}';
+alter table imposter_games add column if not exists freeze_until timestamptz;
 alter table imposter_players add column if not exists task_answers integer not null default 0;
 
 alter table imposter_tasks drop constraint if exists imposter_tasks_kind_check;
@@ -218,7 +226,7 @@ as $$
 declare
   v_name text;
 begin
-  v_name := btrim(left(btrim(regexp_replace(coalesce(p_name, ''), '\s+', ' ', 'g')), 20));
+  v_name := btrim(left(btrim(regexp_replace(coalesce(p_name, ''), '\s+', ' ', 'g')), 30));
   if v_name = '' then
     raise exception 'Please enter your name.';
   end if;
@@ -810,19 +818,24 @@ begin
 
   v_back := 'task';
   delete from imposter_night_picks where game_code = v_game.code;
-  update imposter_players set current_task = null, task_answers = 0 where game_code = v_game.code;
+  update imposter_players set current_task = null, task_answers = 0, sabotaged = false where game_code = v_game.code;
 
   update imposter_games
      set phase = v_back,
          night_ends_at = null,
-         task_ends_at = now() + interval '75 seconds',
+         -- Level 2 of the pot gives the crew more time in every task round.
+         task_ends_at = now() + case when pot_level >= 2 then interval '90 seconds' else interval '75 seconds' end,
+         round_points = 0,
+         sabotages = '{}',
+         freeze_until = null,
          task_kind = (
            select kind from imposter_tasks t
             where t.grade in (0, v_game.grade) or v_game.grade = 0
             group by kind order by random() limit 1
          ),
          night_result = jsonb_build_object('night', v_game.night_no, 'killedId', v_target, 'killedId2', v_second, 'shielded', v_shielded),
-         shield_ready = shield_ready and not v_shielded,
+         -- A shield lasts for one night. The crew earns a new one in the task round.
+         shield_ready = false,
          double_kill_ready = false,
          updated_at = now()
    where code = v_game.code;
@@ -833,6 +846,13 @@ begin
   if v_second is not null then
     perform imposter_kill_internal(v_game.code, v_second, v_back);
   end if;
+
+  -- Two right answers for each player who is in, and one for each who is out (they help too), counted after the kill.
+  -- Impostors count like everybody else, so the goal says nothing about roles.
+  update imposter_games
+     set round_goal = (select 2 * count(*) filter (where not eliminated) + count(*) filter (where eliminated)
+                         from imposter_players where game_code = v_game.code)
+   where code = v_game.code;
 end;
 $$;
 
@@ -1044,7 +1064,7 @@ begin
   update imposter_players
      set eliminated = false, is_impostor = false, current_task = null,
          eliminated_at = null, mission = null, card = null, missions_done = 0,
-         role_seen_at = null, out_rank = null, comeback_points = 0, comeback_used = false
+         role_seen_at = null, out_rank = null, comeback_points = 0, comeback_used = false, sabotaged = false
    where game_code = v_game.code;
   delete from imposter_ghost_picks where game_code = v_game.code;
   delete from imposter_duel_moves where game_code = v_game.code;
@@ -1064,6 +1084,10 @@ begin
          pot = 0,
          pot_level = 0,
          shield_ready = false,
+         round_points = 0,
+         round_goal = 0,
+         sabotages = '{}',
+         freeze_until = null,
          clue_ids = null,
          detective_ids = null,
          revive_charges = 0,
@@ -1222,23 +1246,23 @@ as $$
   end;
 $$;
 
--- Points the pot needs for level 1 and level 2, for a given number of players.
+-- Points the pot needs for each of the six levels, for a given number of players.
 create or replace function imposter_pot_goals(p_players integer)
 returns integer[]
 language sql
 immutable
 as $$
   select array[
+    ceil(1.5 * p_players)::integer,
     ceil(3.0 * p_players)::integer,
-    ceil(6.0 * p_players)::integer,
-    ceil(10.0 * p_players)::integer,
-    ceil(15.0 * p_players)::integer,
-    ceil(21.0 * p_players)::integer,
-    ceil(28.0 * p_players)::integer
+    ceil(5.0 * p_players)::integer,
+    ceil(7.0 * p_players)::integer,
+    ceil(9.0 * p_players)::integer,
+    ceil(12.0 * p_players)::integer
   ];
 $$;
 
--- What each level of the pot gives: 1 clue, 2 shield, 3 detective, 4 revive, 5 vote reveal, 6 double vote.
+-- What each level of the pot gives: 1 clue, 2 extra time, 3 detective, 4 revive, 5 vote reveal, 6 double vote.
 create or replace function imposter_unlock_level(p_code text, p_level integer)
 returns void
 language plpgsql
@@ -1264,8 +1288,7 @@ begin
     if v_pick is not null then
       update imposter_games set clue_ids = coalesce(clue_ids, '{}') || v_pick where code = p_code;
     end if;
-  elsif p_level = 2 then
-    update imposter_games set shield_ready = true where code = p_code;
+  -- Level 2 (extra time) needs nothing here: imposter_close_night_internal reads pot_level.
   elsif p_level = 3 then
     -- Detective: a group of about 20 percent of the players, with at least one impostor in it.
     select count(*), count(*) filter (where not eliminated) into v_total, v_alive
@@ -1370,7 +1393,7 @@ begin
     update imposter_games set shield_ready = false where code = v_game.code;
   elsif v_me.card = 'steal' then
     select count(*) into v_players from imposter_players where game_code = v_game.code;
-    update imposter_games set pot = greatest(0, pot - ceil(2.0 * v_players)::integer) where code = v_game.code;
+    update imposter_games set pot = greatest(0, pot - v_players) where code = v_game.code;
   end if;
 
   update imposter_players set card = null, mission = imposter_new_mission() where id = v_me.id;
@@ -1439,6 +1462,51 @@ begin
 end;
 $$;
 
+-- Impostor: sabotage the task round, once per round. Everybody sees what happened, nobody sees who did it.
+-- time: ten seconds less. freeze: nobody can answer for eight seconds. drain: three points less for the shield.
+-- The game is locked before the action is claimed, so simultaneous requests share one deadline.
+drop function if exists imposter_sabotage(text, text, integer);
+create or replace function imposter_sabotage(p_code text, p_secret text, p_night integer, p_kind text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  g imposter_games;
+begin
+  if p_kind is null or p_kind not in ('time', 'freeze', 'drain') then
+    raise exception 'Invalid choice.';
+  end if;
+  select * into g from imposter_games where code = upper(btrim(p_code)) for update;
+  if not found or g.phase <> 'task' or g.night_no is distinct from p_night
+     or g.task_ends_at is null or g.task_ends_at < clock_timestamp() + interval '20 seconds' then
+    raise exception 'Too late!';
+  end if;
+  if p_kind = 'freeze' and g.freeze_until > clock_timestamp() then
+    raise exception 'The tasks are frozen already.';
+  end if;
+  if p_kind = 'drain' and g.shield_ready then
+    raise exception 'The shield is ready already.';
+  end if;
+  if p_kind = 'drain' and g.round_points = 0 then
+    raise exception 'There are no points to take yet.';
+  end if;
+  update imposter_players set sabotaged = true
+   where game_code = g.code and secret = p_secret and is_impostor and not eliminated and not sabotaged;
+  if not found then
+    raise exception 'You cannot do that now.';
+  end if;
+  update imposter_games
+     set sabotages = sabotages || p_kind,
+         task_ends_at = case when p_kind = 'time' then task_ends_at - interval '10 seconds' else task_ends_at end,
+         freeze_until = case when p_kind = 'freeze' then clock_timestamp() + interval '8 seconds' else freeze_until end,
+         round_points = case when p_kind = 'drain' then greatest(0, round_points - 3) else round_points end,
+         updated_at = now()
+   where code = g.code;
+end;
+$$;
+
 -- Player: answer the task. A right answer adds a point to the team pot, unless you are an impostor
 -- or you have reached the limit for this round. Nobody can tell which answers counted.
 create or replace function imposter_answer_task(p_code text, p_secret text, p_task integer, p_answer text)
@@ -1472,6 +1540,9 @@ begin
   if v_me.current_task is distinct from p_task then
     raise exception 'That task is not open any more.';
   end if;
+  if v_game.phase = 'task' and v_game.freeze_until > clock_timestamp() then
+    raise exception 'Frozen! Wait a moment.';
+  end if;
 
   select * into v_task from imposter_tasks where id = p_task;
   v_correct := lower(regexp_replace(btrim(coalesce(p_answer, '')), '\s+', ' ', 'g')) = lower(v_task.answer);
@@ -1497,6 +1568,15 @@ begin
       update imposter_players set comeback_used = true where id = v_me.id;
       perform imposter_revive_internal(v_game.code, v_me.id);
     end if;
+  end if;
+
+  -- In the task round the same answer also counts for the shield.
+  if v_counted and v_game.phase = 'task' and v_game.round_goal > 0 then
+    update imposter_games
+       set round_points = round_points + 1,
+           shield_ready = shield_ready or round_points + 1 >= round_goal,
+           updated_at = now()
+     where code = v_game.code;
   end if;
 
   if v_counted then
@@ -1800,6 +1880,12 @@ begin
       'revive', v_game.revive_charges,
       'doubleVote', v_game.double_vote_ready
     ) end,
+    -- The shield of this round: how far the crew has come, and if the shield is ready for tonight.
+    'shield', case when v_game.round_goal > 0 and v_game.phase in ('task', 'voting', 'result', 'night') then jsonb_build_object(
+      'points', least(v_game.round_points, v_game.round_goal),
+      'goal', v_game.round_goal,
+      'ready', v_game.shield_ready
+    ) else null end,
     'detectiveIds', to_jsonb(v_game.detective_ids),
     'doubleRound', case when v_game.phase = 'voting' then v_game.double_round else null end,
     'votes', v_vote_list,
@@ -1816,10 +1902,16 @@ begin
     ) end,
     'mates', v_mates,
     'night', v_night,
+    'roundNo', v_game.night_no,
     'nightPicks', v_picks,
     'nightResult', case when v_game.phase in ('ready', 'task', 'result') then v_game.night_result else null end,
     'task', case when v_game.phase = 'task' then jsonb_build_object(
       'endsIn', greatest(0, ceil(extract(epoch from (v_game.task_ends_at - now())))::integer),
+      'night', v_game.night_no,
+      'sabotages', to_jsonb(v_game.sabotages),
+      'frozenFor', greatest(0, ceil(extract(epoch from (v_game.freeze_until - clock_timestamp())) * 1000))::integer,
+      'canSabotage', exists (select 1 from imposter_players where id = v_me and is_impostor and not eliminated and not sabotaged)
+        and v_game.task_ends_at >= now() + interval '20 seconds',
       'kind', v_game.task_kind
     ) else null end,
     'voteEndsIn', case when v_game.phase = 'voting' and v_game.vote_ends_at is not null
@@ -1973,6 +2065,7 @@ revoke all on function imposter_set_grade(text, text, integer) from public;
 revoke all on function imposter_night_pick(text, text, uuid) from public;
 revoke all on function imposter_close_night(text, text) from public;
 revoke all on function imposter_next_task(text, text) from public;
+revoke all on function imposter_sabotage(text, text, integer, text) from public;
 revoke all on function imposter_answer_task(text, text, integer, text) from public;
 revoke all on function imposter_can_task(text, boolean, boolean) from public, anon, authenticated;
 revoke all on function imposter_pot_goals(integer) from public, anon, authenticated;
@@ -2014,6 +2107,7 @@ grant execute on function imposter_night_pick(text, text, uuid) to anon, authent
 grant execute on function imposter_close_night(text, text) to anon, authenticated;
 grant execute on function imposter_new_round(text, text) to anon, authenticated;
 grant execute on function imposter_next_task(text, text) to anon, authenticated;
+grant execute on function imposter_sabotage(text, text, integer, text) to anon, authenticated;
 grant execute on function imposter_answer_task(text, text, integer, text) to anon, authenticated;
 
 grant execute on function imposter_use_card(text, text) to anon, authenticated;
