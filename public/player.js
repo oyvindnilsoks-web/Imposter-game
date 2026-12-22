@@ -1166,7 +1166,26 @@
   }
   for (const radio of $('join-form').elements.team) radio.addEventListener('change', () => setTeam(radio.value === 'two'));
 
-  $('join-form').addEventListener('submit', (event) => {
+  // Læreren velger én og én eller par. Skjemaet følger valget når koden er kjent.
+  // undefined = ikke spurt ennå, null = spillet har ikke noe valg, og eleven velger selv.
+  let pairs;
+  async function followPairs() {
+    const code = $('code').value.trim().toUpperCase();
+    if (code.length !== 4 || !api.isReady) return false;
+    let next = null;
+    try {
+      const game = await api.rpc('imposter_get_state', { p_code: code });
+      if (typeof game.pairs === 'boolean') next = game.pairs;
+    } catch { /* ukjent kode eller dårlig nett: påmeldingen sier fra */ }
+    if (code !== $('code').value.trim().toUpperCase() || next === pairs) return false;
+    pairs = next;
+    $('team-pick').hidden = pairs === false;
+    if (pairs !== null) setTeam(pairs);
+    return pairs !== null;
+  }
+  $('code').addEventListener('input', followPairs);
+
+  $('join-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const code = $('code').value.trim().toUpperCase();
     const two = $('join-form').elements.team.value === 'two';
@@ -1177,6 +1196,13 @@
     if (two && !(first && second)) return void ($('join-error').textContent = t('Please enter both names.'));
     if (!first) return void ($('join-error').textContent = t('Please enter your name.'));
     $('join-error').textContent = '';
+    // Har læreren byttet mens skjemaet sto åpent, får eleven se det nye skjemaet før navnet sendes.
+    $('join-btn').disabled = true;
+    const changed = await followPairs();
+    $('join-btn').disabled = false;
+    if (changed && pairs !== two) {
+      return void ($('join-error').textContent = pairs ? t('Your teacher picked pairs. Write both names.') : t('In this game everybody plays alone.'));
+    }
     // Samme enhet og samme spill: bruk den gamle nøkkelen, så du får plassen din tilbake.
     const secret = session && session.code === code ? session.secret : api.newSecret();
     join(code, name, secret);
@@ -1260,6 +1286,8 @@
     $('name2').value = second || '';
     setTeam(Boolean(second));
   }
+
+  followPairs();
 
   fx.setupFullscreen($('fs-btn'));
   window.ImposterI18n.setupButton($('lang-btn'));

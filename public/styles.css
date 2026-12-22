@@ -413,7 +413,7 @@ button.secret-row:disabled { color: var(--muted); cursor: not-allowed; }
 #result-banner .status p:empty { display: none; }
 .status h2:empty { display: none; }
 #vote-progress .section-title { margin-top: 0; }
-.grade-pick { margin-top: 0; font-size: 15px; font-weight: 500; }
+.grade-pick { margin: 14px 0 0; font-size: 15px; font-weight: 500; }
 .grade-pick .segmented { margin-top: 6px; }
 .more { margin-top: 12px; }
 .more summary { display: grid; place-items: center; min-height: 44px; font-size: 15px; font-weight: 500; color: var(--accent-text); border-radius: 12px; cursor: pointer; list-style: none; }

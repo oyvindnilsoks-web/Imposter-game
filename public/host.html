@@ -40,6 +40,14 @@
         <h2>Ready to play?</h2>
         <p class="lead">You get a QR code. Students scan it to enter the lobby.</p>
         <div class="warn" id="setup-warn" hidden>The game is not connected to Supabase yet. Add the project URL and key to public/config.js.</div>
+        <fieldset class="team-pick" id="create-pairs">
+          <legend>How will the students play?</legend>
+          <div class="segmented">
+            <label><input type="radio" name="pairs" value="no" checked><span><i data-icon="user"></i>One by one</span></label>
+            <label><input type="radio" name="pairs" value="yes"><span><i data-icon="users"></i>In pairs</span></label>
+          </div>
+          <p class="field-note" id="pairs-note"></p>
+        </fieldset>
         <button class="btn" id="create-btn">Create new game</button>
         <div class="error" id="create-error" role="alert"></div>
         <a class="btn plain" href="/manual" target="_blank" rel="noopener">Rules and guide (in Norwegian)</a>
@@ -71,6 +79,13 @@
             <div class="notice" id="kill-note" hidden></div>
 
             <!-- Én hovedknapp om gangen -->
+            <div class="grade-pick" id="pairs-pick" hidden>
+              <span id="pairs-label">How will the students play?</span>
+              <div class="segmented" role="group" aria-labelledby="pairs-label">
+                <button type="button" data-pairs="no">One by one</button>
+                <button type="button" data-pairs="yes">In pairs</button>
+              </div>
+            </div>
             <div class="grade-pick" id="grade-pick" hidden>
               <span id="grade-label">Task level</span>
               <div class="segmented" role="group" aria-labelledby="grade-label">

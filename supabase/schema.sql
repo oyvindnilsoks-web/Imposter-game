@@ -132,6 +132,9 @@ alter table imposter_games add column if not exists vote_ends_at timestamptz;
 alter table imposter_games add column if not exists grade integer not null default 0;
 alter table imposter_games drop constraint if exists imposter_games_grade_check;
 alter table imposter_games add constraint imposter_games_grade_check check (grade in (0, 5, 7));
+
+-- The host picks this: true = in pairs, false = one by one. Null is a game from before the choice, where anything goes.
+alter table imposter_games add column if not exists pairs boolean;
 create table if not exists imposter_duel_moves (
   game_code text not null references imposter_games (code) on delete cascade,
   player_id uuid not null references imposter_players (id) on delete cascade,
@@ -525,6 +528,10 @@ begin
   end if;
 
   v_name := imposter_normalize_name(p_name);
+  -- A pair is one player with the name "Ola & Kari". In a pairs game one pupil can still play alone.
+  if v_game.pairs = false and position(' & ' in v_name) > 0 then
+    raise exception 'In this game everybody plays alone.';
+  end if;
   if exists (
     select 1 from imposter_players where game_code = v_game.code and lower(name) = lower(v_name)
   ) then
@@ -674,6 +681,23 @@ begin
     raise exception 'Pick 5th grade, 7th grade or all.';
   end if;
   update imposter_games set grade = p_grade, updated_at = now() where code = v_game.code;
+end;
+$$;
+
+-- Host: one by one or in pairs. Only for new players, so it is open in the lobby only.
+create or replace function imposter_set_pairs(p_code text, p_host_secret text, p_pairs boolean)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games := imposter_lock_host_game(p_code, p_host_secret);
+begin
+  if v_game.phase <> 'lobby' then
+    raise exception 'The game has already started.';
+  end if;
+  update imposter_games set pairs = coalesce(p_pairs, false), updated_at = now() where code = v_game.code;
 end;
 $$;
 
@@ -1923,6 +1947,7 @@ begin
     'voteEndsIn', case when v_game.phase = 'voting' and v_game.vote_ends_at is not null
       then greatest(0, ceil(extract(epoch from (v_game.vote_ends_at - now())))::integer) else null end,
     'grade', v_game.grade,
+    'pairs', v_game.pairs,
     'duel', v_duel
   );
 end;
@@ -2068,6 +2093,7 @@ revoke all on function imposter_set_impostors(text, text, uuid[]) from public;
 revoke all on function imposter_kill_player(text, text, uuid) from public;
 revoke all on function imposter_start_night(text, text, integer) from public;
 revoke all on function imposter_set_grade(text, text, integer) from public;
+revoke all on function imposter_set_pairs(text, text, boolean) from public;
 revoke all on function imposter_night_pick(text, text, uuid) from public;
 revoke all on function imposter_close_night(text, text) from public;
 revoke all on function imposter_next_task(text, text) from public;
@@ -2109,6 +2135,7 @@ grant execute on function imposter_duel_random(text, text) to anon, authenticate
 alter table imposter_duel_moves enable row level security;
 grant execute on function imposter_start_night(text, text, integer) to anon, authenticated;
 grant execute on function imposter_set_grade(text, text, integer) to anon, authenticated;
+grant execute on function imposter_set_pairs(text, text, boolean) to anon, authenticated;
 grant execute on function imposter_night_pick(text, text, uuid) to anon, authenticated;
 grant execute on function imposter_close_night(text, text) to anon, authenticated;
 grant execute on function imposter_new_round(text, text) to anon, authenticated;
