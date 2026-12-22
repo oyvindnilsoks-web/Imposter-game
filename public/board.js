@@ -7,7 +7,7 @@
   const CODE_PATTERN = /^[A-HJ-NP-Z2-9]{4}$/;
   // Keep one sentence on screen long enough for both partners to speak.
   function starter(grade, round) {
-    const prompts = grade === 7
+    const prompts = grade >= 7
       ? ['I think it’s … because …', 'I agree with … because …', 'I trust … because …']
       : ['I think it’s …', 'I trust …', 'I agree with …'];
     return prompts[(round - 1) % prompts.length];
@@ -143,7 +143,11 @@
         }
         if (next.task) {
           taskEnd = Date.now() + next.task.endsIn * 1000;
-          next = { ...next, task: { kind: next.task.kind, night: next.task.night, sabotages: next.task.sabotages } };
+          next = { ...next, task: { kind: next.task.kind, category: next.task.category, night: next.task.night, sabotages: next.task.sabotages } };
+        }
+        if (next.guess) {
+          taskEnd = Date.now() + next.guess.endsIn * 1000;
+          next = { ...next, guess: { open: next.guess.open, mine: next.guess.mine, list: next.guess.list } };
         }
         if (next.voteEndsIn != null) {
           taskEnd = Date.now() + next.voteEndsIn * 1000;
@@ -199,9 +203,10 @@
     const r = 54;
     const length = 2 * Math.PI * r;
     const part = total ? Math.min(1, count / total) : 0;
+    const label = t(state.phase === 'guess' ? 'of {total} have answered' : 'of {total} have voted', { total });
     return `<div class="b-ring">
       <svg viewBox="0 0 120 120" aria-hidden="true"><circle class="track" cx="60" cy="60" r="${r}"/><circle class="fill" id="ring-fill" cx="60" cy="60" r="${r}" stroke-dasharray="${length}" stroke-dashoffset="${length * (1 - part)}"/></svg>
-      <div class="b-ring-text"><b id="ring-count">${count}</b><span id="ring-total">${t('of {total} have voted', { total })}</span></div>
+      <div class="b-ring-text"><b id="ring-count">${count}</b><span id="ring-total">${label}</span></div>
     </div>`;
   }
 
@@ -235,10 +240,33 @@
         </div>`;
       case 'task':
         return `<div class="b-scene b-task">
-          <div><h2 class="b-title">${t('Solve tasks on your phone')}</h2>
+          <div><h2 class="b-title">${{
+            english: t('Solve English tasks on your phone'), riddle: t('Solve riddles on your phone'), math: t('Solve maths on your phone'),
+          }[state.task.category] || t('Solve tasks on your phone')}</h2>
           <p class="b-text" id="task-message">${esc(fx.nightNote(state, killed))}</p></div>
           <div class="b-clock" id="clock">–:––</div>
         </div>`;
+      case 'guess': {
+        if (state.guess.open) {
+          return `<div class="b-scene">
+            <h2 class="b-title">${t('Who do you suspect?')}</h2>
+            <div class="b-vote">${ring(state.voteCount, state.activeCount)}
+            <div><div class="b-clock b-guess-clock" id="clock">–:––</div>
+            <p class="b-text">${t('Guess on your phone. Nobody goes out now. Soon everyone sees who thinks what.')}</p></div></div>
+          </div>`;
+        }
+        // Hvem tror hva: én rute per mistenkt, med dem som mistenker. Flest først.
+        const groups = fx.guessGroups(state);
+        const most = groups.length ? groups[0].voters.length : 0;
+        return `<div class="b-scene b-guess">
+          <div><h2 class="b-title">${t('Who thinks what?')}</h2>
+          <p class="b-text">${t('These are only guesses. They can be wrong.')}</p></div>
+          ${groups.length ? `<ul class="b-guess-list">${groups.map(({ player, voters }, i) => `<li class="${voters.length === most && most > 1 ? 'top' : ''}" style="--i:${i}">
+            <div class="b-guess-head"><div class="avatar">${avatarHtml(player)}</div><b>${esc(player.name)}</b><span>${voters.length}</span></div>
+            <p><small>${t('Suspected by')}</small> ${voters.map((voter) => `<span class="voter">${esc(voter.name)}</span>`).join('')}</p></li>`).join('')}</ul>` : `<p class="b-text">${t('Nobody guessed this time.')}</p>`}
+          <div class="b-starter" lang="en">“I think it’s … because …”</div>
+        </div>`;
+      }
       case 'voting': {
         const runoff = state.inRunoff ? state.players.filter((player) => (state.candidateIds || []).includes(player.id)) : [];
         return `<div class="b-scene">
@@ -317,7 +345,7 @@
       if (impostor) classes.push('imp');
       if (!player.connected && phase === 'lobby') classes.push('offline');
       let tag = '';
-      if (!player.eliminated && phase === 'voting') tag = player.voted ? `<span class="tag ok">${icon('check')}</span>` : '';
+      if (!player.eliminated && (phase === 'voting' || (phase === 'guess' && state.guess.open))) tag = player.voted ? `<span class="tag ok">${icon('check')}</span>` : '';
       else if (!player.eliminated && phase === 'task') tag = `<span class="tag${player.taskCount && !player.taskOpen ? ' ok' : ''}">${player.taskCount || 0}</span>`;
       else if (impostor) tag = `<span class="tag imp">${icon('mask')}</span>`;
       else if (phase === 'result' && result && result.counts && result.counts[player.id] > 0) {
@@ -343,11 +371,11 @@
     const byId = new Map(state.players.map((player) => [player.id, player]));
     const killed = state.players.filter((player) => (state.killedIds || []).includes(player.id));
 
-    const theme = phase === 'night' ? 'night' : phase === 'voting' ? 'vote' : phase === 'duel' ? 'duel' : phase === 'over' ? (state.winner === 'crew' ? 'win' : 'lose') : '';
+    const theme = phase === 'night' ? 'night' : phase === 'voting' || phase === 'guess' ? 'vote' : phase === 'duel' ? 'duel' : phase === 'over' ? (state.winner === 'crew' ? 'win' : 'lose') : '';
     document.body.className = `board-page ${theme}`;
 
     // Fasestripe: klassen ser hvor vi er i rytmen Night, Task, Vote, Result
-    const STEP_OF = { night: 0, task: 1, voting: 2, result: 3, duel: 3 };
+    const STEP_OF = { night: 0, task: 1, guess: 2, voting: 2, result: 3, duel: 3 };
     const stepNo = STEP_OF[phase];
     $('b-phase').classList.toggle('strip', stepNo !== undefined);
     $('b-phase').innerHTML = stepNo === undefined ? esc(PHASE_LABEL[phase] || phase)
@@ -361,7 +389,7 @@
     // Scenen tegnes bare på nytt når noe stort skjer, så animasjonene ikke starter om igjen.
     const runoffKey = state.inRunoff ? (state.candidateIds || []).join(',') : '';
     const photoKey = Object.keys(photos).sort().join(',');
-    const nextStageKey = JSON.stringify([phase, state.round, state.series, state.result, state.winner, runoffKey, state.killedIds, state.nightResult, state.night, phase === 'over' ? state.impostorIds : null, photoKey, state.duel ? [state.duel.a, state.duel.b, state.duel.winnerId] : null]);
+    const nextStageKey = JSON.stringify([phase, state.round, state.series, state.result, state.winner, runoffKey, state.killedIds, state.nightResult, state.night, phase === 'over' ? state.impostorIds : null, photoKey, phase === 'guess' ? state.guess.list : null, state.duel ? [state.duel.a, state.duel.b, state.duel.winnerId] : null]);
     if (nextStageKey !== stageKey) {
       stageKey = nextStageKey;
       $('stage').innerHTML = stageHtml(byId, killed);
@@ -371,7 +399,7 @@
       // Bare arenaen oppdateres (hvem som har valgt, poengene), så inngangen ikke spilles på nytt.
       const arena = $('stage').querySelector('.duel-arena');
       if (arena) arena.outerHTML = fx.duelHtml(state, avatarHtml, { calm: true });
-    } else if (phase === 'voting') {
+    } else if (phase === 'voting' || phase === 'guess') {
       const total = state.activeCount;
       const length = 2 * Math.PI * 54;
       const fill = $('ring-fill');
@@ -385,7 +413,7 @@
           count.classList.add('bump');
         }
       }
-      if ($('ring-total')) $('ring-total').textContent = t('of {total} have voted', { total });
+      if ($('ring-total')) $('ring-total').textContent = t(phase === 'guess' ? 'of {total} have answered' : 'of {total} have voted', { total });
       lastVotes = state.voteCount;
     }
 
@@ -402,15 +430,17 @@
     $('b-count').textContent = phase === 'lobby' || phase === 'ready' ? fx.joinedText(state.players) : t('{n} left of {total}', { n: state.activeCount, total: count });
     const grid = $('b-players');
     grid.innerHTML = tilesHtml();
-    fitGrid();
 
     // Skjoldet og fellespotten nederst
-    const showPot = Boolean(state.pot) && ['ready', 'night', 'task', 'voting', 'result'].includes(phase);
+    const showPot = Boolean(state.pot) && ['ready', 'night', 'task', 'guess', 'voting', 'result'].includes(phase);
     const shield = showPot ? fx.shieldHtml(state) : '';
     $('b-foot').hidden = !showPot;
     $('b-shield').innerHTML = shield;
     $('b-shield').hidden = !shield;
     $('b-pot').innerHTML = showPot ? fx.potHtml(state.pot) : '';
+    // Etter bunnfeltet, for det tar av høyden.
+    fitGrid();
+    fitGuess();
 
     fx.gameEffects({
       state, killed, memory, live: effectsReady, once, avatarHtml,
@@ -419,7 +449,7 @@
     });
 
     // Musikk og lyder ved fasebytte (bare live, ikke når tavla åpnes midt i et spill).
-    snd.setMood({ lobby: 'day', ready: 'day', result: 'day', night: 'night', voting: 'vote', duel: 'vote', over: state.winner === 'crew' ? 'win' : 'lose' }[phase] || null);
+    snd.setMood({ lobby: 'day', ready: 'day', result: 'day', night: 'night', guess: 'vote', voting: 'vote', duel: 'vote', over: state.winner === 'crew' ? 'win' : 'lose' }[phase] || null);
     if (effectsReady) {
       if (phase === 'lobby' && count > lastCount) snd.sfx('join');
       if (lastPhase === 'lobby' && phase === 'ready') snd.sfx('start');
@@ -446,8 +476,18 @@
       apply();
     }
   }
+  // Oversikten i mistankerunden vises så stort som mulig, og mindre når mange er mistenkt.
+  function fitGuess() {
+    const scene = $('stage').querySelector('.b-guess');
+    if (!scene) return;
+    for (const size of ['', 'small', 'small tiny', 'small tiny line']) {
+      scene.className = `b-scene b-guess ${size}`;
+      if (scene.scrollHeight <= $('stagewrap').clientHeight - 2 * parseFloat(getComputedStyle($('stage')).paddingTop)) return;
+    }
+  }
+
   let resizeTimer;
-  window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(fitGrid, 150); });
+  window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { fitGrid(); fitGuess(); }, 150); });
 
   function view() {
     if (!state || !code) return;
@@ -460,8 +500,8 @@
 
   function tickNight() {
     const clock = $('clock');
-    if (!clock || !state || (state.phase !== 'night' && state.phase !== 'task')) return;
-    const left = Math.max(0, Math.ceil(((state.phase === 'task' ? taskEnd : nightEnd) - Date.now()) / 1000));
+    if (!clock || !state || !['night', 'task', 'guess'].includes(state.phase)) return;
+    const left = Math.max(0, Math.ceil(((state.phase === 'night' ? nightEnd : taskEnd) - Date.now()) / 1000));
     clock.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
     clock.classList.toggle('low', left <= 10);
     // Når tiden er ute, spør vi straks, så morgenen kommer med en gang.

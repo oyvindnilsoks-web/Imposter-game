@@ -1,6 +1,6 @@
 ---
 name: classroom-game
-description: Design and verify The Impostor classroom rounds, A1–A2 English tasks, private roles and teacher navigation for grades 5–7. Use for changes to game rules, activities, host, board or phones.
+description: Design and verify The Impostor classroom rounds, English, riddle and maths tasks, private roles and teacher navigation for grades 5–8. Use for changes to game rules, activities, host, board or phones.
 ---
 
 # Design a classroom round
@@ -11,11 +11,11 @@ Start by playing one round with the local database. Write down what an active pu
 | --- | --- | --- | --- |
 | Ready | Check role privately | Save roles and wait for everyone | Start night |
 | Night | Stay quiet and follow the phone | Check the countdown | Agreement or timeout |
-| Task | Work on a short English task | Check progress | Shared deadline |
+| Task | Work on a short task: English, a riddle or maths | Check progress | Shared deadline |
 | Talk and vote | Speak to a partner, then vote | Model the sentence once | All votes or timeout |
 | Result | Look at the board | Read the result aloud | Runoff if tied, otherwise next night or end |
 
-Keep one primary action. A runoff goes straight back to voting. Check the second tie, duel, winner and replay separately. The shield is earned again every round and the sabotage limit is one per impostor and two in total per round. Use server deadlines and recheck eligibility inside SQL. Keep the board anonymous and compare public snapshots for equivalent actions by each role.
+Keep one primary action. A runoff goes straight back to voting. Check the second tie, duel, winner and replay separately. The shield is earned again every round, protects one player picked by a separate vote (secret: only `imposter_see_role` tells the holder), and the sabotage limit is one per impostor and two in total per round. Every fourth round has a `guess` phase between the tasks and the vote. `imposter_games` can be read by everybody, so keep secrets (shield holder, guesses) on `imposter_players`. Use server deadlines and recheck eligibility inside SQL. Keep the board anonymous and compare public snapshots for equivalent actions by each role.
 
 ## English and inclusion
 
@@ -27,7 +27,7 @@ Keep one primary action. A runoff goes straight back to voting. Check the second
 
 ## Look and text
 
-Calm surfaces, one blue action colour, red only for impostors and danger, green for the shield. No glow, gold or 3D buttons. Colours are tokens in `public/styles.css`. Norwegian is the default language and the English text is the key. Every new text goes through `t()` and needs a Norwegian entry in `public/i18n.js`. When a rule changes, update `public/manual.html` too.
+Calm surfaces, one blue action colour, red only for impostors and danger, green for the shield. No glow, gold or 3D buttons. Colours are tokens in `public/styles.css`. Norwegian is the default language and the English text is the key. In Norwegian the impostors are “forrædere” and the crew are “lojale”; a test stops the English words. Every new text goes through `t()` and needs a Norwegian entry in `public/i18n.js`. When a rule changes, update `public/manual.html` too.
 
 ## Verification
 

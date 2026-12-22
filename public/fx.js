@@ -165,6 +165,7 @@ window.ImposterFx = (() => {
   }
 
   // Korte beskjeder vises også med «reduser bevegelse», bare uten animasjon.
+  const BANNER_MS = 4000;
   function banner(text, name = '') {
     enqueue(() => {
       const el = document.createElement('div');
@@ -172,8 +173,34 @@ window.ImposterFx = (() => {
       el.setAttribute('role', 'status');
       el.innerHTML = `${name ? icon(name) : ''}<span>${esc(text)}</span>`;
       document.body.appendChild(el);
-      setTimeout(() => el.remove(), 2400);
-    }, 2400, true);
+      setTimeout(() => el.remove(), BANNER_MS);
+    }, BANNER_MS, true);
+  }
+
+  // Hintene fra fellespotten må rekke å bli lest høyt. De har egen kø og egen plass under de andre
+  // beskjedene, så de aldri forsinker natt, drap eller sabotasje. Et trykk lukker hintet.
+  const HINT_MS = 10000;
+  const hints = [];
+  function nextHint() {
+    const [text, name] = hints[0];
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'fx-banner fx-hint';
+    el.innerHTML = `${icon(name)}<span role="status">${esc(text)}</span>${icon('x')}`;
+    document.body.appendChild(el);
+    let timer = null;
+    const close = () => {
+      clearTimeout(timer);
+      el.remove();
+      hints.shift();
+      if (hints.length) nextHint();
+    };
+    timer = setTimeout(close, HINT_MS);
+    el.addEventListener('click', close);
+  }
+  function hint(text, name) {
+    hints.push([text, name]);
+    if (hints.length === 1) nextHint();
   }
 
   // Konfetti i lyse farger, eller færre og mørkere biter når impostorene vinner.
@@ -264,18 +291,19 @@ window.ImposterFx = (() => {
     });
   }
 
-  // Skjoldet i denne runden. Målet er felles: nok riktige svar i oppgaverunden stopper neste drap.
+  // Skjoldet i denne runden. Målet er felles. Så stemmer alle på hvem det beskytter, og bare den som får det, vet det.
   // En eldre database sender ikke `shield`. Da vises ingenting.
   function shieldHtml(state) {
     const shield = state.shield;
     if (!shield) return '';
     const box = (cls, name, title, side, rest) => `<div class="shield ${cls}">${icon(name)}<div class="shield-body"><div class="shield-head"><strong>${title}</strong><span>${side}</span></div>${rest}</div></div>`;
-    if (shield.ready) return box('ready', 'shield-check', t('Shield is ready'), '', `<p>${t('The next kill will fail.')}</p>`);
+    if (shield.given) return box('ready', 'shield-check', t('The shield is given out'), '', `<p>${state.meId ? t('One of you is safe tonight. Hold the button to see if it is you.') : t('One of you is safe tonight. It is a secret who.')}</p>`);
+    if (shield.ready) return box('ready', 'shield-check', t('Shield is ready'), '', `<p>${t('A vote decides who it protects tonight.')}</p>`);
     const values = { n: shield.points, total: shield.goal };
     if (state.phase !== 'task') return box('none', 'shield', t('No shield tonight'), '', `<p>${t('The crew got {n} of {total} right answers.', values)}</p>`);
     const left = shield.goal - shield.points;
     return box('', 'shield', t('Shield'), t('{n} of {total}', values), `<div class="progress"><div style="width:${(shield.points / shield.goal) * 100}%"></div></div>
-      <p>${left === 1 ? t('One more right answer stops the next kill.') : t('{n} more right answers stop the next kill.', { n: left })}</p>`);
+      <p>${left === 1 ? t('One more right answer charges it.') : t('{n} more right answers charge it.', { n: left })}</p>`);
   }
 
   // Fellespotten: en stolpe med seks nivåer. Brukes av elev-, lærer- og tavlesiden.
@@ -353,7 +381,7 @@ window.ImposterFx = (() => {
     ];
     levels.slice(0, level).forEach(([sound, name, text], index) => {
       if (index === 2 && !state.detectiveIds) return;
-      say(`level${index + 1}`, sound, name, text);
+      once(key(`level${index + 1}`), () => { sfx(sound); hint(text(), name); });
     });
 
     // Skjoldet og sabotasjene i oppgaverunden. Alle får vite hva som skjedde, aldri hvem som gjorde det.
@@ -362,7 +390,7 @@ window.ImposterFx = (() => {
       (state.task.sabotages || []).forEach((kind, index) => {
         if (SABOTAGE[kind]) say(`sabotage-${round}-${index}`, 'tie', SABOTAGE[kind][0], () => SABOTAGE[kind][1]);
       });
-      if (shield && shield.ready) say(`shield-ready-${round}`, 'shield', 'shield-check', () => t('The shield is ready! The next kill will fail.'));
+      if (shield && shield.ready) say(`shield-ready-${round}`, 'shield', 'shield-check', () => t('The shield is ready! Soon you vote on who gets it.'));
     }
 
     // Kortene til impostorene brukes om natten
@@ -378,6 +406,8 @@ window.ImposterFx = (() => {
       if (nightResult.shielded) say(`shielded-${nightResult.night}`, 'shield', 'shield-check', () => t('The shield saved someone!'));
       else say(`morning-${nightResult.night}`, 'morning', 'sun', () => t('Morning. Nobody was killed.'));
     }
+    if (phase === 'result' && shield && shield.given) say(`shield-given-${state.round}`, 'shield', 'shield-check', () => t('The shield is given out in secret.'));
+    if (phase === 'guess') say(`guess-${night ? night.no : state.roundNo}`, 'vote', 'eye', () => t('Guess round! Who do you suspect?'));
     if (phase === 'voting') {
       if (state.doubleRound) say(`double-${state.round}`, 'vote', 'scale', () => t('Double vote! Crew votes count twice.'));
       else say(`vote-${state.round}`, null, 'vote', () => (state.inRunoff ? t('Runoff vote!') : t('Time to vote!')));
@@ -415,5 +445,18 @@ window.ImposterFx = (() => {
     return pairs ? t('{n} teams, {p} pupils', { n: players.length, p: players.length + pairs }) : t('{n} joined', { n: players.length });
   }
 
-  return { reveal, suspense, then, winner, duelHtml, RPS_NAME, kill, banner, confetti, setupFullscreen, keepAwake, potHtml, shieldHtml, gameEffects, nightNote, roundNo, isPair, joinedText, SABOTAGE };
+  // Gjetterunden: hvem som tror hva, samlet per mistenkt. Flest øverst.
+  function guessGroups(state) {
+    const byId = new Map(state.players.map((player) => [player.id, player]));
+    const groups = new Map();
+    for (const { voterId, targetId } of (state.guess && state.guess.list) || []) {
+      const voter = byId.get(voterId);
+      if (!voter || !byId.has(targetId)) continue;
+      if (!groups.has(targetId)) groups.set(targetId, { player: byId.get(targetId), voters: [] });
+      groups.get(targetId).voters.push(voter);
+    }
+    return [...groups.values()].sort((a, b) => b.voters.length - a.voters.length);
+  }
+
+  return { guessGroups, reveal, suspense, then, winner, duelHtml, RPS_NAME, kill, banner, confetti, setupFullscreen, keepAwake, potHtml, shieldHtml, gameEffects, nightNote, roundNo, isPair, joinedText, SABOTAGE };
 })();

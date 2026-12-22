@@ -89,9 +89,19 @@
             <div class="grade-pick" id="grade-pick" hidden>
               <span id="grade-label">Task level</span>
               <div class="segmented" role="group" aria-labelledby="grade-label">
-                <button type="button" data-grade="5">5th grade</button>
-                <button type="button" data-grade="7">7th grade</button>
-                <button type="button" data-grade="0">Mixed</button>
+                <button type="button" data-grade="5" aria-label="5th grade">5</button>
+                <button type="button" data-grade="6" aria-label="6th grade" hidden>6</button>
+                <button type="button" data-grade="7" aria-label="7th grade">7</button>
+                <button type="button" data-grade="8" aria-label="8th grade" hidden>8</button>
+                <button type="button" class="wide" data-grade="0">Mixed</button>
+              </div>
+              <div id="category-pick" hidden>
+                <span id="category-label">Kinds of tasks</span>
+                <div class="toggles" role="group" aria-labelledby="category-label">
+                  <button type="button" data-category="english"><i data-icon="check"></i>English</button>
+                  <button type="button" data-category="riddle"><i data-icon="check"></i>Riddles</button>
+                  <button type="button" data-category="math"><i data-icon="check"></i>Maths</button>
+                </div>
               </div>
             </div>
             <button class="btn" id="start-btn" hidden>Start game</button>

@@ -1,8 +1,15 @@
 /* Effektene (lagt over siden), duellen, arkaden og galgespillet. Fargene kommer fra styles.css. */
 
 /* ---------------------------------------------------------------- Beskjed øverst */
-.fx-banner { position: fixed; top: calc(68px + env(safe-area-inset-top)); left: 50%; z-index: 45; display: flex; align-items: center; gap: 10px; width: max-content; max-width: calc(100vw - 32px); padding: 14px 22px; font-size: clamp(16px, 1.6vw, 26px); font-weight: 600; line-height: 1.3; color: #f5f5f7; background: rgba(28, 28, 30, 0.94); border-radius: 22px; box-shadow: var(--float); transform: translateX(-50%); pointer-events: none; animation: fx-banner 2.4s var(--ease) both; }
+.fx-banner { position: fixed; top: calc(68px + env(safe-area-inset-top)); left: 50%; z-index: 45; display: flex; align-items: center; gap: 10px; width: max-content; max-width: calc(100vw - 32px); padding: 14px 22px; font-size: clamp(16px, 1.6vw, 26px); font-weight: 600; line-height: 1.3; color: #f5f5f7; background: rgba(28, 28, 30, 0.94); border-radius: 22px; box-shadow: var(--float); transform: translateX(-50%); pointer-events: none; animation: fx-banner 4s var(--ease) both; }
 @keyframes fx-banner { 0% { opacity: 0; transform: translate(-50%, -16px); } 12%, 88% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; transform: translate(-50%, -8px); } }
+/* Hint fra fellespotten: under de andre beskjedene, og blir stående lenger. */
+.fx-hint { top: calc(140px + env(safe-area-inset-top)); z-index: 43; border: 0; font-family: inherit; text-align: left; pointer-events: auto; cursor: pointer; animation: fx-hint 0.35s var(--ease) both; }
+.fx-hint svg { flex: none; }
+.fx-hint svg:last-child { width: 18px; height: 18px; opacity: 0.6; }
+/* På tavla ligger hintet nederst, så klokka alltid er synlig. */
+body:has(#b-foot) .fx-hint { top: auto; bottom: 28px; }
+@keyframes fx-hint { from { opacity: 0; transform: translate(-50%, -16px); } to { opacity: 1; transform: translate(-50%, 0); } }
 
 /* ---------------------------------------------------------------- Helskjerm: alltid mørk, én ting om gangen */
 .fx-overlay { position: fixed; inset: 0; z-index: 44; display: grid; place-items: center; padding: 20px; color: #f5f5f7; background: rgba(11, 11, 15, 0.94); pointer-events: none; animation: fade 0.3s ease both; }

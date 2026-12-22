@@ -713,6 +713,8 @@ async function solve(game, player) {
 // A game in the task round: the night is over (nobody was killed) and the crew can solve tasks.
 const nightGame = async (n = 7, impostors = [0, 1]) => {
   const game = await readyGame(n, impostors);
+  // English only, so the length of the round and the goal of the shield are the same every time.
+  await db.query("update imposter_games set categories = '{english}' where code = $1", [game.code]);
   await startNight(game);
   await host(game, 'imposter_close_night');
   return game;
@@ -723,13 +725,28 @@ test('the task bank is there, and the answers never leave the database', async (
   assert.ok(rows[0].n >= 60);
   const game = await nightGame();
   const task = await nextTask(game, 3);
-  assert.deepEqual(Object.keys(task).sort(), ['id', 'kind', 'options', 'prompt']);
+  assert.deepEqual(Object.keys(task).sort(), ['category', 'id', 'kind', 'options', 'optionsNo', 'prompt', 'promptNo']);
   assert.ok(task.options.length >= 3 || task.kind === 'type', 'typed tasks have no choices');
   assert.equal('answer' in task, false);
 });
 
+// Riddles and maths can have a longer round, so tests of the clock use English tasks.
+const onlyEnglish = (game) => db.query(`update imposter_games set categories = '{english}' where code = $1`, [game.code]);
+
+test('riddles and maths get 30 seconds more in 7th, 8th and mixed, not in 5th and 6th', async () => {
+  for (const [grade, category, seconds] of [[8, 'math', 105], [0, 'riddle', 105], [5, 'math', 75], [6, 'riddle', 75], [8, 'english', 75]]) {
+    const game = await readyGame(7, [0]);
+    await db.query('update imposter_games set grade = $2, categories = array[$3] where code = $1', [game.code, grade, category]);
+    await startNight(game);
+    await host(game, 'imposter_close_night');
+    const { endsIn } = (await state(game)).task;
+    assert.ok(endsIn > seconds - 10 && endsIn <= seconds, `${category} in grade ${grade}: ${endsIn}`);
+  }
+});
+
 test('the round has a fixed rhythm: night, task round, vote, and the timers move it on', async () => {
   const game = await readyGame(7, [0, 1]);
+  await onlyEnglish(game);
   await startNight(game);
   await db.query(`update imposter_games set night_ends_at = now() - interval '1 second' where code = $1`, [game.code]);
   let s = await state(game, 2);
@@ -758,22 +775,103 @@ test('everybody gets the same kind of task in the task round, for the level of t
     /Only the host/,
   );
   const setGrade = (grade) => rpc('imposter_set_grade', { p_code: game.code, p_host_secret: game.hostSecret, p_grade: grade });
-  await assert.rejects(setGrade(6), /5th grade/);
+  await assert.rejects(setGrade(4), /grade from 5 to 8/);
   await setGrade(7);
   assert.equal((await state(game)).grade, 7);
   for (let i = 0; i < 5; i++) {
     await startNight(game);
     await host(game, 'imposter_close_night');
-    const kind = (await state(game)).task.kind;
+    const { kind, category } = (await state(game)).task;
     for (const player of [2, 3, 4]) {
       const task = await nextTask(game, player);
       assert.equal(task.kind, kind);
-      const { rows } = await db.query('select grade from imposter_tasks where id = $1', [task.id]);
-      assert.ok([0, 7].includes(rows[0].grade), 'no 5th grade tasks for 7th grade');
+      assert.equal(task.category, category);
+      const { rows } = await db.query('select grades from imposter_tasks where id = $1', [task.id]);
+      assert.ok(rows[0].grades.includes(7), 'only tasks for 7th grade');
       await answer(game, player, task.id, 'x');
     }
     await toDay(game);
   }
+});
+
+test('the host picks the categories, and the same one never comes twice in a row', async () => {
+  const game = await readyGame(7, [0]);
+  const pick = (categories, secret = game.hostSecret) => rpc('imposter_set_categories', { p_code: game.code, p_host_secret: secret, p_categories: categories });
+  assert.deepEqual((await state(game)).categories, ['english', 'riddle', 'math']);
+  await assert.rejects(pick(['math'], 'x'.repeat(20)), /Only the host/);
+  await assert.rejects(pick([]), /at least one/);
+  await assert.rejects(pick(['history']), /at least one/);
+  const play = async () => {
+    await startNight(game);
+    await host(game, 'imposter_close_night');
+    const { category } = (await state(game)).task;
+    const task = await nextTask(game, 2);
+    assert.equal(task.category, category);
+    assert.equal(Boolean(task.promptNo), category !== 'english');
+    await toDay(game);
+    return category;
+  };
+  await pick(['math', 'riddle']);
+  assert.deepEqual((await state(game)).categories, ['riddle', 'math']);
+  const seen = [];
+  for (let i = 0; i < 4; i++) seen.push(await play());
+  for (let i = 1; i < 4; i++) assert.notEqual(seen[i], seen[i - 1]);
+  await pick(['riddle']);
+  assert.equal(await play(), 'riddle');
+  assert.equal(await play(), 'riddle');
+});
+
+test('every grade has enough tasks in every category', async () => {
+  const { rows } = await db.query(`select g, category, kind, count(*)::int as n from imposter_tasks, unnest(grades) g group by 1, 2, 3`);
+  const count = (g, category) => rows.filter((row) => row.g === g && row.category === category).map((row) => row.n);
+  for (const g of [5, 6, 7, 8]) {
+    assert.equal(count(g, 'riddle')[0], 25, 'ten of them are trick questions');
+    assert.equal(count(g, 'math')[0], 25);
+    // A pupil gets 4 points per round, so every kind of English task must last for more than one round.
+    assert.equal(count(g, 'english').length, 3);
+    for (const n of count(g, 'english')) assert.ok(n >= 12, `${n} in grade ${g}`);
+  }
+  assert.equal((await db.query('select 1 from imposter_tasks where grades is null')).rows.length, 0);
+});
+
+test('every task can be answered in both languages, and never by a wrong choice', async () => {
+  const { rows } = await db.query('select * from imposter_tasks');
+  const low = (text) => text.toLowerCase();
+  for (const task of rows) {
+    const both = task.category !== 'english';
+    assert.equal(Boolean(task.prompt_no && task.answer_no), both, task.prompt);
+    if (task.kind === 'order') {
+      assert.equal(task.options.join(' '), task.answer);
+    } else if (task.kind === 'choice') {
+      const answers = [task.answer, task.answer_no].filter(Boolean).map(low);
+      for (const [options, answer] of [[task.options, task.answer], ...(both ? [[task.options_no, task.answer_no]] : [])]) {
+        assert.ok(options.length >= (both ? 4 : 3), task.prompt);
+        assert.equal(new Set(options.map(low)).size, options.length, task.prompt);
+        assert.deepEqual(options.filter((option) => answers.includes(low(option))), [answer], task.prompt);
+      }
+    }
+    if (task.category === 'math') {
+      assert.match(task.answer, /^\d+(\.\d+)?$/, 'a phone keypad can write it');
+      assert.equal(task.answer_no, task.answer.replace('.', ','));
+    }
+  }
+});
+
+test('maths takes comma, point and a unit, and riddles take both languages', async () => {
+  const game = await nightGame(7, [0]);
+  const give = async (where, text) => {
+    const { rows } = await db.query(`select id from imposter_tasks where ${where}`);
+    await db.query('update imposter_players set current_task = $2 where id = $1', [game.players[3].id, rows[0].id]);
+    return answer(game, 3, rows[0].id, text);
+  };
+  const half = `category = 'math' and answer = '0.25'`;
+  for (const text of ['0,25', '0.25', ' 0,250 ', '0,25 kr']) assert.equal((await give(half, text)).correct, true, text);
+  for (const text of ['', '25', '0,2', '0,25 0', '-0,25', 'abc', '1/4', '.', '9'.repeat(40)]) assert.equal((await give(half, text)).correct, false, text);
+  assert.equal((await give(half, 'x')).answerNo, '0,25');
+  const comb = `prompt like 'What has teeth%'`;
+  assert.equal((await give(comb, 'A comb')).correct, true);
+  assert.equal((await give(comb, 'En kam')).correct, true);
+  assert.equal((await give(comb, 'En sko')).correct, false);
 });
 
 test('a typed answer is checked without caring about capital letters or extra spaces', async () => {
@@ -872,7 +970,10 @@ test('level 1 shows one crew member who is in to everyone, as a clue', async () 
 });
 
 test('level 2 gives more time in the task rounds that follow, and no shield', async () => {
-  const game = await nightGame(8, [0, 1]);
+  const game = await readyGame(8, [0, 1]);
+  await onlyEnglish(game);
+  await startNight(game);
+  await host(game, 'imposter_close_night');
   assert.ok((await state(game)).task.endsIn <= 75);
   const goals = (await state(game)).pot.goals;
   await db.query('update imposter_games set pot = $2, pot_level = 1 where code = $1', [game.code, goals[1] - 1]);
@@ -886,40 +987,204 @@ test('level 2 gives more time in the task rounds that follow, and no shield', as
   assert.ok(endsIn > 75 && endsIn <= 90, 'fifteen seconds more');
 });
 
-test('the crew earns a shield with two right answers for each player who is in', async () => {
-  const game = await nightGame(8, [0, 1]);
+test('the crew earns a shield with five right answers for every two players', async () => {
+  const game = await readyGame(8, [0, 1]);
+  await db.query("update imposter_games set categories = '{english}' where code = $1", [game.code]);
+  await startNight(game);
+  await host(game, 'imposter_close_night');
   let s = await state(game);
-  assert.deepEqual(s.shield, { points: 0, goal: 16, ready: false });
-  await db.query('update imposter_games set round_points = 15 where code = $1', [game.code]);
+  assert.deepEqual(s.shield, { points: 0, goal: 20, ready: false, given: false });
+  await db.query('update imposter_games set round_points = 19 where code = $1', [game.code]);
   await solve(game, 0);
   assert.equal((await state(game)).shield.ready, false, 'an impostor does not help');
   await solve(game, 5);
   s = await state(game);
-  assert.deepEqual(s.shield, { points: 16, goal: 16, ready: true });
+  assert.deepEqual(s.shield, { points: 20, goal: 20, ready: true, given: false });
   assert.equal(s.pot.shield, true);
   await solve(game, 6);
-  assert.equal((await state(game)).shield.points, 16, 'never shown above the goal');
+  assert.equal((await state(game)).shield.points, 20, 'never shown above the goal');
 
-  // The shield stops the next kill.
-  await toDay(game);
+});
+
+const shieldVote = (game, i, target) => rpc('imposter_shield_vote', { p_code: game.code, p_secret: game.players[i].secret, p_target: game.players[target].id });
+const hasShield = async (game, i) => (await rpc('imposter_see_role', { p_code: game.code, p_secret: game.players[i].secret })).shield;
+// Eight players, a shield, and everybody has voted on who gets it: player 3 wins, player 4 is second.
+async function shieldGame() {
+  const game = await nightGame(8, [0, 1]);
+  await db.query('update imposter_games set shield_ready = true where code = $1', [game.code]);
+  await host(game, 'imposter_start_vote');
+  for (const [i, target] of [[0, 3], [1, 3], [2, 3], [5, 3], [3, 4], [6, 4], [7, 4], [4, 5]]) await shieldVote(game, i, target);
+  return game;
+}
+
+test('the shield protects only the player who got the most shield votes, and only they are told', async () => {
+  const game = await shieldGame();
+  assert.equal((await state(game, 2)).shieldOpen, false, 'one vote each');
+  await host(game, 'imposter_close_vote');
+  let s = await state(game, 4);
+  assert.equal(s.shield.given, true);
+  assert.equal(await hasShield(game, 3), true);
+  assert.equal(await hasShield(game, 4), false);
+  assert.equal(await hasShield(game, 0), false);
+  // The same public state for the player who has it as for one who has not.
+  assert.deepEqual((await state(game, 3)).shield, s.shield);
+
   await startNight(game);
   await pick(game, 0, 3);
   await pick(game, 1, 3);
   s = await state(game);
-  assert.equal(s.phase, 'task');
   assert.equal(who(game, s, 3).eliminated, false, 'the shield saved them');
-  assert.equal(s.nightResult.killedId, null);
   assert.equal(s.nightResult.shielded, true);
-  assert.deepEqual(s.shield, { points: 0, goal: 16, ready: false }, 'a new shield must be earned');
+  assert.equal(s.nightResult.killedId, null);
+  assert.equal(s.shield.ready, false, 'a new shield must be earned');
+  assert.equal(await hasShield(game, 3), false);
+});
 
-  // Without a new shield the next kill works, and the goal follows the players who are left.
-  await toDay(game);
+test('the impostors can kill anybody else, and the shield is used up', async () => {
+  const game = await shieldGame();
+  await host(game, 'imposter_close_vote');
   await startNight(game);
-  await pick(game, 0, 3);
+  await pick(game, 0, 5);
+  await pick(game, 1, 5);
+  const s = await state(game);
+  assert.equal(who(game, s, 5).eliminated, true);
+  assert.equal(s.nightResult.shielded, false);
+  assert.equal(s.shield.ready, false);
+  assert.equal(s.shield.goal, 18, 'seven who are in (17.5, rounded down), one who is out');
+});
+
+test('a double kill still takes the other player', async () => {
+  const game = await nightGame(8, [0, 1, 2]);
+  await db.query('update imposter_games set shield_ready = true where code = $1', [game.code]);
+  await host(game, 'imposter_start_vote');
+  await shieldVote(game, 5, 3);
+  await host(game, 'imposter_close_vote');
+  await startNight(game);
+  await db.query('update imposter_games set double_kill_ready = true where code = $1', [game.code]);
+  await pick(game, 0, 4);
   await pick(game, 1, 3);
+  await pick(game, 2, 3);
+  const s = await state(game);
+  assert.equal(who(game, s, 3).eliminated, false);
+  assert.equal(who(game, s, 4).eliminated, true);
+  assert.equal(s.nightResult.shielded, true);
+});
+
+test('the shield goes to the next player when the first is voted out or killed', async () => {
+  const game = await shieldGame();
+  for (const i of [0, 1, 2, 4, 5]) await vote(game, i, 3);
+  await host(game, 'imposter_close_vote');
+  assert.equal((await state(game)).result.eliminatedId, game.players[3].id);
+  assert.equal(await hasShield(game, 4), true);
+  await rpc('imposter_kill_player', { p_code: game.code, p_host_secret: game.hostSecret, p_player: game.players[4].id });
+  assert.equal(await hasShield(game, 4), true, 'not given again until the night');
+  await startNight(game);
+  assert.equal(await hasShield(game, 4), false);
+  assert.equal(await hasShield(game, 5), true);
+});
+
+test('the shield waits for the runoff after a tie', async () => {
+  const game = await shieldGame();
+  await vote(game, 0, 3);
+  await vote(game, 1, 4);
+  await host(game, 'imposter_close_vote');
+  assert.equal((await state(game)).shield.given, false);
+  await host(game, 'imposter_start_vote');
+  assert.equal((await state(game, 2)).shieldOpen, false, 'the shield votes still count');
+  await host(game, 'imposter_close_vote');
+  assert.equal(await hasShield(game, 3), true);
+});
+
+test('nothing that everybody can read says who has the shield', async () => {
+  const game = await shieldGame();
+  await host(game, 'imposter_close_vote');
+  const { rows: [row] } = await db.query('select * from imposter_games where code = $1', [game.code]);
+  const { result, ...rest } = row; // the ordinary vote counts list every player
+  assert.ok(!JSON.stringify(rest).includes(game.players[3].id));
+});
+
+const guess = (game, i, target) => rpc('imposter_guess', { p_code: game.code, p_secret: game.players[i].secret, p_target: game.players[target].id });
+async function guessGame() {
+  const game = await nightGame(5, [0]);
+  await db.query('update imposter_games set night_no = 4 where code = $1', [game.code]);
+  await host(game, 'imposter_start_vote');
+  return game;
+}
+
+test('every fourth round has a guess round between the tasks and the vote', async () => {
+  for (const [night, phase] of [[1, 'voting'], [3, 'voting'], [4, 'guess'], [5, 'voting'], [8, 'guess'], [12, 'guess']]) {
+    const game = await nightGame(5, [0]);
+    await db.query("update imposter_games set night_no = $2, task_ends_at = now() - interval '1 second' where code = $1", [game.code, night]);
+    assert.equal((await state(game)).phase, phase, `round ${night}`);
+  }
+});
+
+test('the guess round shows who thinks what when everybody has answered, and never the roles', async () => {
+  const game = await guessGame();
+  await guess(game, 0, 1);
+  await guess(game, 1, 0);
+  await guess(game, 2, 0);
+  await guess(game, 3, 1);
+  await assert.rejects(guess(game, 3, 2), /already/);
+  await assert.rejects(guess(game, 4, 4), /yourself/);
+  let s = await state(game);
+  assert.equal(s.guess.open, true);
+  assert.equal(s.guess.list, null, 'secret until all have answered');
+  assert.equal(s.voteCount, 4);
+  assert.equal(who(game, s, 3).voted, true);
+  assert.equal(who(game, s, 4).voted, false);
+  const { rows: [row] } = await db.query('select * from imposter_games where code = $1', [game.code]);
+  assert.ok(!Object.keys(row).some((key) => /guess_id/.test(key)));
+  await guess(game, 4, 0);
   s = await state(game);
-  assert.equal(who(game, s, 3).eliminated, true);
-  assert.equal(s.shield.goal, 15, 'seven who are in, one who is out');
+  assert.equal(s.guess.open, false);
+  assert.deepEqual(s.guess.list.map((g) => [g.voterId, g.targetId]), [[0, 1], [1, 0], [2, 0], [3, 1], [4, 0]].map((p) => p.map((i) => game.players[i].id)));
+  assert.equal(s.impostorIds, null);
+  assert.equal(s.players.filter((p) => p.eliminated).length, 0, 'nobody goes out');
+  await host(game, 'imposter_start_vote');
+  s = await state(game);
+  assert.equal(s.phase, 'voting');
+  assert.equal(s.guess, null);
+  assert.equal(s.voteCount, 0);
+  await vote(game, 1, 0);
+});
+
+test('the guess round ends when the time is up, and waits for the host', async () => {
+  const game = await guessGame();
+  await guess(game, 1, 0);
+  await db.query("update imposter_games set guess_ends_at = now() - interval '1 second' where code = $1", [game.code]);
+  const s = await state(game);
+  assert.equal(s.phase, 'guess');
+  assert.equal(s.guess.list.length, 1);
+  await assert.rejects(guess(game, 2, 0), /Too late/);
+});
+
+test('who can vote on the shield', async () => {
+  const game = await nightGame(8, [0, 1]);
+  await assert.rejects(shieldVote(game, 2, 3), /no open vote/);
+  await host(game, 'imposter_start_vote');
+  assert.equal((await state(game, 2)).shieldOpen, false, 'no shield, no shield vote');
+  await assert.rejects(shieldVote(game, 2, 3), /no open vote/);
+  await db.query('update imposter_games set shield_ready = true where code = $1', [game.code]);
+  await db.query('update imposter_players set eliminated = true where id = $1', [game.players[7].id]);
+  assert.equal((await state(game, 2)).shieldOpen, true);
+  assert.equal((await state(game, 7)).shieldOpen, false);
+  assert.equal((await state(game)).shieldOpen, false, 'not on the board');
+  await assert.rejects(shieldVote(game, 2, 2), /yourself/);
+  await assert.rejects(shieldVote(game, 2, 7), /Invalid/);
+  await assert.rejects(shieldVote(game, 7, 2), /not in this vote/);
+  await host(game, 'imposter_close_vote');
+  assert.equal((await state(game)).shield.given, true, 'no votes is a draw');
+});
+
+test('the shield needs fewer answers in the long rounds with harder tasks', async () => {
+  for (const [category, grade, goal] of [['math', 8, 16], ['riddle', 0, 16], ['math', 5, 20], ['english', 8, 20]]) {
+    const game = await readyGame(8, [0, 1]);
+    await db.query('update imposter_games set categories = $2, grade = $3 where code = $1', [game.code, [category], grade]);
+    await startNight(game);
+    await host(game, 'imposter_close_night');
+    assert.equal((await state(game)).shield.goal, goal, `${category} ${grade}`);
+  }
 });
 
 test('a shield lasts one night, also when nobody is attacked', async () => {

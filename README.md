@@ -1,8 +1,8 @@
 # 🎭 The Impostor
 
-**Et live sosialt deduksjonsspill for engelsktimen.** Elevene scanner en QR-kode med mobilen, får en hemmelig rolle, og prøver å avsløre hvem i klassen som er *impostor* før det er for sent. Underveis løser de korte engelskoppgaver for å hjelpe laget sitt. Du styrer alt fra din egen skjerm.
+**Et live sosialt deduksjonsspill for engelsktimen.** Elevene scanner en QR-kode med mobilen, får en hemmelig rolle, og prøver å avsløre hvem i klassen som er *forræder* før det er for sent. Underveis løser de korte oppgaver i engelsk og matte, og gåter, for å hjelpe laget sitt. Du styrer alt fra din egen skjerm.
 
-Oppgavene er på enkel engelsk (A1–A2). Knapper og regler er på norsk, og kan byttes til engelsk. Du trenger ingen innlogging, og elevene trenger bare en nettleser.
+Oppgavene er for 5. til 8. trinn. Læreren velger mellom engelsk, gåter og matte. Knapper og regler er på norsk, og kan byttes til engelsk. Da bytter gåtene og matteoppgavene også. Du trenger ingen innlogging, og elevene trenger bare en nettleser.
 
 **Spill nå:** åpne **[imposter-game-klassen.netlify.app/host](https://imposter-game-klassen.netlify.app/host)** på din egen maskin, og **[/board](https://imposter-game-klassen.netlify.app/board)** på storskjermen.
 
@@ -32,21 +32,21 @@ Oppgavene er på enkel engelsk (A1–A2). Knapper og regler er på norsk, og kan
 
 | | |
 |---|---|
-| **Hvem** | 6–40 lag, ca. 5.–7. trinn. Et lag er én elev, eller to som deler mobil. |
+| **Hvem** | 6–40 lag, 5.–8. trinn. Et lag er én elev, eller to som deler mobil. |
 | **Tid** | Fra 20 minutter. En runde tar 4–6 minutter, og et helt spill med stor klasse kan ta mer enn én time. |
 | **Utstyr** | En skjerm for læreren, en storskjerm for `/board`, og én mobil per lag. |
-| **Språk** | Norsk er standard. Knappen **English** øverst bytter. Oppgavene er alltid på engelsk. |
-| **Mål** | Crew stemmer ut alle impostorene. Impostorene vinner når de er like mange som crew. |
+| **Språk** | Norsk er standard. Knappen **English** øverst bytter. Gåter og matte følger språket. Engelskoppgavene er alltid på engelsk. På engelsk heter rollene *impostor* og *crew*. |
+| **Mål** | De lojale stemmer ut alle forræderne. Forræderne vinner når de er like mange som de lojale. |
 
 ---
 
 ## Kom i gang
 
-1. Åpne `/host` på din egen maskin velg **Én og én** eller **I par**, og trykk **Lag nytt spill**.
-2. Åpne `/board` på storskjermen og skriv koden. **Ikke vis `/host` på storskjermen: den viser hvem som er impostor.**
+1. Åpne `/host` på din egen maskin, velg **Én og én** eller **I par**, og trykk **Lag nytt spill**.
+2. Åpne `/board` på storskjermen og skriv koden. **Ikke vis `/host` på storskjermen: den viser hvem som er forræder.**
 3. Elevene skanner QR-koden og skriver navnet. Har du valgt **I par**, skriver de to navn. Et par har én rolle og én stemme. Ved oddetall velger den siste **Bare meg**.
-4. Velg nivå (5. trinn, 7. trinn eller blandet) og trykk **Start spillet**.
-5. Velg impostorer: 1 for 6–9 lag, 2 for 10–15, 3 for 16–22, 4 for flere.
+4. Velg nivå (5, 6, 7, 8 eller blandet), slå oppgavetypene av eller på (engelsk, gåter, matte), og trykk **Start spillet**. Mellom rundene kan du endre det under **Flere valg**.
+5. Velg forrædere: 1 for 6–9 lag, 2 for 10–15, 3 for 16–22, 4 for flere.
 6. Elevene holder inne knappen for å se rollen sin. Trykk **Start runde 1**.
 
 ---
@@ -55,8 +55,8 @@ Oppgavene er på enkel engelsk (A1–A2). Knapper og regler er på norsk, og kan
 
 | Steg | Hva skjer | Slutter når |
 |---|---|---|
-| **Natt** | Impostorene velger i skjul. Mer enn halvparten må velge samme spiller. | de er enige, eller tiden er ute |
-| **Oppgave** | Alle løser korte engelskoppgaver (75 s, 90 s med Ekstra tid). | tiden er ute |
+| **Natt** | Forræderne velger i skjul. Mer enn halvparten må velge samme spiller. | de er enige, eller tiden er ute |
+| **Oppgave** | Alle løser korte oppgaver av samme type (75 s). Gåter og matte på 7., 8. og blandet nivå får 30 s mer, og Ekstra tid gir 15 s mer. | tiden er ute |
 | **Snakk og stem** | Elevene bruker en setning fra tavla og stemmer (90 s). | alle har stemt, eller tiden er ute |
 | **Resultat** | Flest stemmer er ute. Likt gir omstemning. Likt igjen: ingen er ute. | læreren trykker |
 
@@ -67,18 +67,20 @@ Oppgavene er på enkel engelsk (A1–A2). Knapper og regler er på norsk, og kan
   <img src="public/manual/tavle-resultat.webp" alt="Resultatet på tavla" width="49%">
 </p>
 
-Er bare én impostor og én crew igjen, avgjør en duell i stein, saks, papir. Først til 3.
+Er bare én forræder og én lojal igjen, avgjør en duell i stein, saks, papir. Først til 3.
 
 ---
 
 ## Skjold, pott og sabotasje
 
-**Skjoldet** må tjenes hver runde: 2 riktige svar per lag som er med, og 1 per lag som er ute. Da mislykkes neste drap.
+**Skjoldet** må tjenes hver runde: 2,5 riktige svar per lag som er med, og 1 per lag som er ute. I gåter og matte på 7., 8. og blandet nivå er det 2 per lag. Er skjoldet tjent, stemmer alle på hvem det skal beskytte, før den vanlige avstemningen. Den som får flest stemmer og fortsatt er med, er trygg neste natt. Bare den som har skjoldet, får vite det (hold inne rolleknappen). Velger forræderne noen andre, blir drapet som vanlig.
+
+**Mistankerunden** kommer etter oppgavene i runde 4, 8, 12 og så videre. Alle velger hvem de mistenker. Når alle har svart, eller etter 60 sekunder, viser tavla hvem som tror hva. Ingen blir stemt ut, og tavla sier ikke hvem som har rett. Læreren starter den vanlige avstemningen etterpå.
 
 **Fellespotten** varer hele spillet. Hvert lag kan gi 4 poeng per runde. Grensene er 1,5, 3, 5, 7, 9 og 12 poeng per lag:
 Spor, Ekstra tid, Detektiv, Gjenoppliving, Åpne stemmer og Dobbel stemme.
 
-**Sabotasje:** I oppgaverunden kan hver impostor trykke **Hemmelig** og velge én av tre, fram til 20 sekunder før slutt. Det er høyst to sabotasjer per runde til sammen. Tavla viser hva som skjedde, aldri hvem.
+**Sabotasje:** I oppgaverunden kan hver forræder trykke **Hemmelig** og velge én av tre, fram til 20 sekunder før slutt. Det er høyst to sabotasjer per runde til sammen. Tavla viser hva som skjedde, aldri hvem.
 
 | Sabotasje | Virkning |
 |---|---|
@@ -86,15 +88,15 @@ Spor, Ekstra tid, Detektiv, Gjenoppliving, Åpne stemmer og Dobbel stemme.
 | Frys | ingen kan svare på 8 sekunder |
 | Tapp skjoldet | 3 poeng mindre til skjoldet |
 
-**Oppdrag og kort:** Om natten får impostorene hemmelige oppdrag. Et fullført oppdrag gir et kort: Dobbelt drap, Knus skjoldet eller Stjel poeng.
+**Oppdrag og kort:** Om natten får forræderne hemmelige oppdrag. Et fullført oppdrag gir et kort: Dobbelt drap, Knus skjoldet eller Stjel poeng.
 
-Svar fra impostorer teller aldri. Fasiten sendes ikke til nettleseren før eleven har svart. Oppgavene ligger nederst i `supabase/schema.sql`.
+Svar fra forrædere teller aldri. Fasiten sendes ikke til nettleseren før eleven har svart. Oppgavene ligger nederst i `supabase/schema.sql`.
 
 ---
 
 ## For de som er ute
 
-De to første fra crew som går ut, kan kjempe seg tilbake med 20 riktige svar. Andre fra crew tjener poeng til laget. Alle som er ute, kan gjette hvem som er impostor, spille i arkaden eller øve på gloser.
+De to første lojale som går ut, kan kjempe seg tilbake med 20 riktige svar. Andre lojale tjener poeng til laget. Alle som er ute, kan gjette hvem som er forræder, spille i arkaden eller øve på gloser.
 
 ---
 

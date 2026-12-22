@@ -125,13 +125,17 @@ alter table imposter_games add constraint imposter_games_phase_check
 
 -- The fixed rhythm of a round: night, then the task round, then the vote. Both rounds have a timer.
 -- task_kind is the kind of task everybody gets in the task round, grade is the class level
--- (0 = all, 5 = 5th grade, 7 = 7th grade).
+-- (0 = mixed, or 5, 6, 7 or 8).
 alter table imposter_games add column if not exists task_ends_at timestamptz;
 alter table imposter_games add column if not exists task_kind text;
 alter table imposter_games add column if not exists vote_ends_at timestamptz;
 alter table imposter_games add column if not exists grade integer not null default 0;
 alter table imposter_games drop constraint if exists imposter_games_grade_check;
-alter table imposter_games add constraint imposter_games_grade_check check (grade in (0, 5, 7));
+alter table imposter_games add constraint imposter_games_grade_check check (grade in (0, 5, 6, 7, 8));
+
+-- The host picks which categories are in the game. Every task round gets one of them, and task_category is the one of this round.
+alter table imposter_games add column if not exists categories text[] not null default '{english,riddle,math}';
+alter table imposter_games add column if not exists task_category text;
 
 -- The host picks this: true = in pairs, false = one by one. Null is a game from before the choice, where anything goes.
 alter table imposter_games add column if not exists pairs boolean;
@@ -156,11 +160,22 @@ create table if not exists imposter_tasks (
 -- can show who is working without showing roles.
 alter table imposter_players add column if not exists sabotaged boolean not null default false;
 
--- The shield of the round: the crew needs round_goal right answers in the task round. Then the next kill fails.
+-- The shield of the round: the crew needs round_goal right answers in the task round. Then everybody votes
+-- on who the shield protects the next night. has_shield is secret, so it is on the player: everybody can read imposter_games.
 -- sabotages lists what the impostors have done in this task round (never who), and nobody can answer until freeze_until.
 alter table imposter_games add column if not exists round_points integer not null default 0;
 alter table imposter_games add column if not exists round_goal integer not null default 0;
 alter table imposter_games add column if not exists sabotages text[] not null default '{}';
+alter table imposter_players add column if not exists has_shield boolean not null default false;
+alter table imposter_players add column if not exists shield_vote uuid;
+
+-- The guess round: after the tasks in round 4, 8, 12 and so on, everybody says who they think is an impostor.
+-- The board shows who thinks what when all have answered or the time is up. Nobody goes out, and it says nothing about roles.
+alter table imposter_games add column if not exists guess_ends_at timestamptz;
+alter table imposter_players add column if not exists guess_id uuid;
+alter table imposter_games drop constraint if exists imposter_games_phase_check;
+alter table imposter_games add constraint imposter_games_phase_check
+  check (phase in ('lobby', 'ready', 'night', 'task', 'guess', 'voting', 'result', 'duel', 'over', 'ended'));
 alter table imposter_games add column if not exists freeze_until timestamptz;
 alter table imposter_players add column if not exists task_answers integer not null default 0;
 
@@ -168,6 +183,13 @@ alter table imposter_tasks drop constraint if exists imposter_tasks_kind_check;
 alter table imposter_tasks add constraint imposter_tasks_kind_check check (kind in ('choice', 'order', 'type'));
 alter table imposter_tasks add column if not exists grade integer not null default 0;
 alter table imposter_tasks add column if not exists theme text not null default 'words';
+-- grades is who the task is for ("grade" is from before 6th and 8th grade, and is not used any more).
+-- Riddles and maths also have a Norwegian text. The browser gets both, and shows the one for the language of the page.
+alter table imposter_tasks add column if not exists category text not null default 'english';
+alter table imposter_tasks add column if not exists grades integer[];
+alter table imposter_tasks add column if not exists prompt_no text;
+alter table imposter_tasks add column if not exists options_no text[];
+alter table imposter_tasks add column if not exists answer_no text;
 
 create table if not exists imposter_task_log (
   id bigserial primary key,
@@ -445,7 +467,63 @@ begin
 
   if v_phase = 'duel' then
     perform imposter_start_duel(v_game.code);
+  elsif v_phase = 'result' and v_runoff is null then
+    perform imposter_give_shield(v_game.code);
   end if;
+end;
+$$;
+
+-- Gives the shield to the player with the most shield votes, of those who are still in. A tie, or no votes, is a draw.
+create or replace function imposter_give_shield(p_code text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_to uuid;
+begin
+  if not (select shield_ready from imposter_games where code = p_code)
+     or exists (select 1 from imposter_players where game_code = p_code and has_shield and not eliminated) then
+    return;
+  end if;
+  select p.id into v_to from imposter_players p
+   where p.game_code = p_code and not p.eliminated
+   order by (select count(*) from imposter_players v where v.game_code = p_code and v.shield_vote = p.id) desc, random()
+   limit 1;
+  update imposter_players set has_shield = (id = v_to) where game_code = p_code;
+end;
+$$;
+
+-- Player: vote on who the shield protects tonight. Nobody sees the votes, and only the player who gets it is told.
+create or replace function imposter_shield_vote(p_code text, p_secret text, p_target uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games;
+  v_me uuid;
+begin
+  select * into v_game from imposter_games where code = upper(btrim(p_code)) for update;
+  if not found then
+    raise exception 'Game not found. Check the code.';
+  end if;
+  if v_game.phase <> 'voting' or not v_game.shield_ready then
+    raise exception 'There is no open vote.';
+  end if;
+  select id into v_me from imposter_players where game_code = v_game.code and secret = p_secret and not eliminated;
+  if v_me is null then
+    raise exception 'You are not in this vote.';
+  end if;
+  if p_target = v_me then
+    raise exception 'You can''t vote for yourself.';
+  end if;
+  if not exists (select 1 from imposter_players where id = p_target and game_code = v_game.code and not eliminated) then
+    raise exception 'Invalid choice.';
+  end if;
+  update imposter_players set shield_vote = p_target where id = v_me;
 end;
 $$;
 
@@ -599,6 +677,60 @@ begin
 end;
 $$;
 
+-- Everybody has answered, or the time is up.
+create or replace function imposter_guess_done(p_code text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select g.guess_ends_at <= now()
+      or not exists (select 1 from imposter_players where game_code = g.code and not eliminated and guess_id is null)
+    from imposter_games g where g.code = p_code;
+$$;
+
+-- Player: say who you think is an impostor, in the guess round. The class sees it on the board afterwards.
+create or replace function imposter_guess(p_code text, p_secret text, p_target uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games;
+  v_me uuid;
+begin
+  select * into v_game from imposter_games where code = upper(btrim(p_code)) for update;
+  if not found then
+    raise exception 'Game not found. Check the code.';
+  end if;
+  if v_game.phase <> 'guess' or imposter_guess_done(v_game.code) then
+    raise exception 'Too late!';
+  end if;
+  select id into v_me from imposter_players where game_code = v_game.code and secret = p_secret and not eliminated;
+  if v_me is null then
+    raise exception 'You are not in this vote.';
+  end if;
+  if p_target = v_me then
+    raise exception 'You can''t vote for yourself.';
+  end if;
+  if not exists (select 1 from imposter_players where id = p_target and game_code = v_game.code and not eliminated) then
+    raise exception 'Invalid choice.';
+  end if;
+  update imposter_players set guess_id = p_target where id = v_me and guess_id is null;
+  if not found then
+    raise exception 'You have already voted.';
+  end if;
+  -- The last answer ends the round. That also tells every screen to fetch the answers.
+  update imposter_games
+     set vote_count = (select count(*) from imposter_players where game_code = v_game.code and guess_id is not null),
+         guess_ends_at = case when imposter_guess_done(v_game.code) then now() else guess_ends_at end,
+         updated_at = now()
+   where code = v_game.code;
+end;
+$$;
+
 -- Host: open the vote for the next round. After a tie it is a runoff between the tied players.
 -- Opens the vote. Used by the host, and by the task round when its time is up.
 create or replace function imposter_start_vote_internal(p_code text)
@@ -617,6 +749,20 @@ begin
     raise exception 'At least two players must be left to vote.';
   end if;
 
+  -- Every fourth round there is a guess round between the tasks and the vote.
+  if v_game.phase = 'task' and v_game.night_no > 0 and v_game.night_no % 4 = 0 and v_game.runoff_ids is null then
+    update imposter_players set guess_id = null where game_code = v_game.code;
+    update imposter_games
+       set phase = 'guess',
+           guess_ends_at = now() + interval '60 seconds',
+           vote_count = 0,
+           task_ends_at = null,
+           task_kind = null,
+           updated_at = now()
+     where code = v_game.code;
+    return;
+  end if;
+
   update imposter_games
      set phase = 'voting',
          round = round + 1,
@@ -628,7 +774,8 @@ begin
          night_result = null,
          task_ends_at = null,
          task_kind = null,
-         vote_ends_at = now() + interval '90 seconds',
+         -- With a shield there are two votes on the phone, so it takes a little longer.
+         vote_ends_at = now() + interval '90 seconds' + case when shield_ready then interval '15 seconds' else interval '0' end,
          double_round = double_vote_ready,
          double_vote_ready = false,
          updated_at = now()
@@ -647,7 +794,7 @@ declare
   v_impostors integer;
   v_crew integer;
 begin
-  if v_game.phase not in ('ready', 'result', 'task') then
+  if v_game.phase not in ('ready', 'result', 'task', 'guess') then
     raise exception 'You can''t start a vote now.';
   end if;
 
@@ -667,7 +814,7 @@ begin
 end;
 $$;
 
--- Host: choose the level of the tasks (0 = all, 5 = 5th grade, 7 = 7th grade).
+-- Host: choose the level of the tasks (0 = mixed, or 5, 6, 7 or 8).
 create or replace function imposter_set_grade(p_code text, p_host_secret text, p_grade integer)
 returns void
 language plpgsql
@@ -677,10 +824,31 @@ as $$
 declare
   v_game imposter_games := imposter_lock_host_game(p_code, p_host_secret);
 begin
-  if p_grade not in (0, 5, 7) then
-    raise exception 'Pick 5th grade, 7th grade or all.';
+  if p_grade is null or p_grade not in (0, 5, 6, 7, 8) then
+    raise exception 'Pick a grade from 5 to 8, or mixed.';
   end if;
   update imposter_games set grade = p_grade, updated_at = now() where code = v_game.code;
+end;
+$$;
+
+-- Host: choose which categories of tasks are in the game. A round that has started keeps its category.
+create or replace function imposter_set_categories(p_code text, p_host_secret text, p_categories text[])
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games := imposter_lock_host_game(p_code, p_host_secret);
+  v_categories text[];
+begin
+  v_categories := array(
+    select c from unnest(array['english', 'riddle', 'math']) with ordinality as x(c, n) where c = any(p_categories) order by n
+  );
+  if cardinality(v_categories) = 0 then
+    raise exception 'Pick at least one kind of task.';
+  end if;
+  update imposter_games set categories = v_categories, updated_at = now() where code = v_game.code;
 end;
 $$;
 
@@ -795,7 +963,10 @@ declare
   v_target uuid;
   v_second uuid;
   v_back text;
+  v_category text;
   v_shielded boolean := false;
+  v_holder uuid;
+  v_long boolean;
   r record;
 begin
   select * into v_game from imposter_games where code = p_code;
@@ -823,9 +994,10 @@ begin
      limit 1;
   end if;
 
-  -- A shield from the pot stops the kill, once.
-  if v_target is not null and v_game.shield_ready then
-    v_target := null;
+  -- The shield saves the player who has it, and nobody else. With a double kill the other player still dies.
+  select id into v_holder from imposter_players where game_code = v_game.code and has_shield;
+  if v_game.shield_ready and v_holder in (v_target, v_second) then
+    v_target := case when v_target = v_holder then v_second else v_target end;
     v_second := null;
     v_shielded := true;
   end if;
@@ -840,21 +1012,29 @@ begin
     end loop;
   end if;
 
+  -- The category of the round. Not the same as last time when the host has picked more than one.
+  select c into v_category from unnest(v_game.categories) c
+   order by (c is not distinct from v_game.task_category), random() limit 1;
+  v_long := v_category <> 'english' and v_game.grade in (0, 7, 8);
+
   v_back := 'task';
   delete from imposter_night_picks where game_code = v_game.code;
-  update imposter_players set current_task = null, task_answers = 0, sabotaged = false where game_code = v_game.code;
+  update imposter_players set current_task = null, task_answers = 0, sabotaged = false, shield_vote = null, has_shield = false where game_code = v_game.code;
 
   update imposter_games
      set phase = v_back,
          night_ends_at = null,
          -- Level 2 of the pot gives the crew more time in every task round.
-         task_ends_at = now() + case when pot_level >= 2 then interval '90 seconds' else interval '75 seconds' end,
+         -- Riddles and maths for 7th and 8th grade take longer to read and solve, so those rounds are longer too.
+         task_ends_at = now() + case when pot_level >= 2 then interval '90 seconds' else interval '75 seconds' end
+           + case when v_long then interval '30 seconds' else interval '0' end,
          round_points = 0,
          sabotages = '{}',
          freeze_until = null,
+         task_category = v_category,
          task_kind = (
            select kind from imposter_tasks t
-            where t.grade in (0, v_game.grade) or v_game.grade = 0
+            where t.category = v_category and (v_game.grade = 0 or v_game.grade = any(t.grades))
             group by kind order by random() limit 1
          ),
          night_result = jsonb_build_object('night', v_game.night_no, 'killedId', v_target, 'killedId2', v_second, 'shielded', v_shielded),
@@ -871,11 +1051,13 @@ begin
     perform imposter_kill_internal(v_game.code, v_second, v_back);
   end if;
 
-  -- Two right answers for each player who is in, and one for each who is out (they help too), counted after the kill.
+  -- Two and a half right answers for each player who is in (two in the long rounds, where the tasks are harder),
+  -- and one for each who is out (they help too), counted after the kill.
   -- Impostors count like everybody else, so the goal says nothing about roles.
   update imposter_games
-     set round_goal = (select 2 * count(*) filter (where not eliminated) + count(*) filter (where eliminated)
-                         from imposter_players where game_code = v_game.code)
+     set round_goal = (
+           select floor(case when v_long then 2 else 2.5 end * count(*) filter (where not eliminated)) + count(*) filter (where eliminated)
+             from imposter_players where game_code = v_game.code)
    where code = v_game.code;
 end;
 $$;
@@ -914,6 +1096,8 @@ begin
          night_result = null,
          updated_at = now()
    where code = v_game.code;
+  -- Usually given when the vote closed. Again here if that player has gone out since, or if there was no result.
+  perform imposter_give_shield(v_game.code);
 end;
 $$;
 
@@ -1088,7 +1272,7 @@ begin
   update imposter_players
      set eliminated = false, is_impostor = false, current_task = null,
          eliminated_at = null, mission = null, card = null, missions_done = 0,
-         role_seen_at = null, out_rank = null, comeback_points = 0, comeback_used = false, sabotaged = false
+         role_seen_at = null, out_rank = null, comeback_points = 0, comeback_used = false, sabotaged = false, shield_vote = null, has_shield = false, guess_id = null
    where game_code = v_game.code;
   delete from imposter_ghost_picks where game_code = v_game.code;
   delete from imposter_duel_moves where game_code = v_game.code;
@@ -1265,7 +1449,7 @@ language sql
 immutable
 as $$
   select case
-    when p_eliminated then p_phase in ('ready', 'night', 'task', 'voting', 'result')
+    when p_eliminated then p_phase in ('ready', 'night', 'task', 'guess', 'voting', 'result')
     else p_phase = 'task'
   end;
 $$;
@@ -1415,6 +1599,7 @@ begin
       raise exception 'There is no shield to break.';
     end if;
     update imposter_games set shield_ready = false where code = v_game.code;
+    update imposter_players set has_shield = false where game_code = v_game.code;
   elsif v_me.card = 'steal' then
     select count(*) into v_players from imposter_players where game_code = v_game.code;
     update imposter_games set pot = greatest(0, pot - v_players) where code = v_game.code;
@@ -1455,16 +1640,18 @@ begin
   if v_task.id is null then
     -- In the task round everybody gets the same kind of task, for the level of the class.
     select * into v_task from imposter_tasks t
-     where (v_game.grade = 0 or t.grade in (0, v_game.grade))
-       and (v_game.phase <> 'task' or v_game.task_kind is null or t.kind = v_game.task_kind)
+     where (v_game.grade = 0 or v_game.grade = any(t.grades))
+       and case when v_game.phase = 'task' then t.category = v_game.task_category and t.kind = v_game.task_kind
+                else t.category = any(v_game.categories) end
        and not exists (
        select 1 from imposter_task_log l where l.player_id = v_me.id and l.task_id = t.id
      )
      order by random() limit 1;
     if v_task.id is null then
       select * into v_task from imposter_tasks t
-       where (v_game.grade = 0 or t.grade in (0, v_game.grade))
-         and (v_game.phase <> 'task' or v_game.task_kind is null or t.kind = v_game.task_kind)
+       where (v_game.grade = 0 or v_game.grade = any(t.grades))
+         and case when v_game.phase = 'task' then t.category = v_game.task_category and t.kind = v_game.task_kind
+                  else t.category = any(v_game.categories) end
        order by random() limit 1;
     end if;
     if v_task.id is null then
@@ -1482,7 +1669,12 @@ begin
     end loop;
   end if;
 
-  return jsonb_build_object('id', v_task.id, 'kind', v_task.kind, 'prompt', v_task.prompt, 'options', to_jsonb(v_options));
+  return jsonb_build_object(
+    'id', v_task.id, 'kind', v_task.kind, 'category', v_task.category,
+    'prompt', v_task.prompt, 'options', to_jsonb(v_options),
+    'promptNo', v_task.prompt_no,
+    'optionsNo', to_jsonb((select array_agg(o order by random()) from unnest(v_task.options_no) o))
+  );
 end;
 $$;
 
@@ -1549,6 +1741,7 @@ declare
   v_game imposter_games;
   v_me imposter_players;
   v_task imposter_tasks;
+  v_answer text;
   v_correct boolean;
   v_counted boolean;
   v_capped boolean := false;
@@ -1574,7 +1767,15 @@ begin
   end if;
 
   select * into v_task from imposter_tasks where id = p_task;
-  v_correct := lower(regexp_replace(btrim(coalesce(p_answer, '')), '\s+', ' ', 'g')) = lower(v_task.answer);
+  v_answer := lower(regexp_replace(btrim(coalesce(p_answer, '')), '\s+', ' ', 'g'));
+  if v_task.category = 'math' then
+    -- "2,5", "2.50" and "35 kr" are fine. Only the number counts.
+    v_answer := substring(replace(v_answer, ',', '.') from '^([0-9]{1,9}([.][0-9]{1,9})?)\s*[^0-9]*$');
+    v_correct := coalesce(v_answer::numeric = v_task.answer::numeric, false);
+  else
+    -- The pupil can read the task in English or Norwegian, so both answers are right.
+    v_correct := v_answer = lower(v_task.answer) or v_answer = lower(coalesce(v_task.answer_no, v_task.answer));
+  end if;
   -- The first two crew members who go out earn points for themselves, to come back. Not for the pot.
   v_comeback := v_me.eliminated and v_me.out_rank is not null and not v_me.is_impostor and not v_me.comeback_used;
   v_counted := v_correct and not v_me.is_impostor and not v_comeback;
@@ -1621,7 +1822,7 @@ begin
      where code = v_game.code;
   end if;
 
-  return jsonb_build_object('correct', v_correct, 'answer', v_task.answer, 'capped', v_capped and not v_me.is_impostor);
+  return jsonb_build_object('correct', v_correct, 'answer', v_task.answer, 'answerNo', v_task.answer_no, 'capped', v_capped and not v_me.is_impostor);
 end;
 $$;
 
@@ -1659,7 +1860,9 @@ begin
     select coalesce(jsonb_agg(id order by joined_at, id), '[]'::jsonb) into v_mates
       from imposter_players where game_code = v_game.code and is_impostor and id <> v_me.id;
   end if;
-  return jsonb_build_object('role', case when v_me.is_impostor then 'impostor' else 'crew' end, 'mates', v_mates);
+  return jsonb_build_object('role', case when v_me.is_impostor then 'impostor' else 'crew' end, 'mates', v_mates,
+    -- Only told to the player who has it.
+    'shield', coalesce(v_game.phase in ('result', 'night') and v_game.shield_ready and v_me.has_shield, false));
 end;
 $$;
 
@@ -1679,7 +1882,7 @@ begin
   if not found then
     raise exception 'Game not found. Check the code.';
   end if;
-  if v_game.phase not in ('ready', 'night', 'voting', 'result') then
+  if v_game.phase not in ('ready', 'night', 'guess', 'voting', 'result') then
     raise exception 'You can not pick now.';
   end if;
   select * into v_me from imposter_players where game_code = v_game.code and secret = p_secret;
@@ -1806,7 +2009,7 @@ begin
       v_comeback := jsonb_build_object('points', v_my_row.comeback_points, 'goal', 20);
     end if;
     -- The table of the players who are out. Nobody else sees it.
-    if v_my_row.eliminated and v_game.phase in ('ready', 'night', 'task', 'voting', 'result', 'duel') then
+    if v_my_row.eliminated and v_game.phase in ('ready', 'night', 'task', 'guess', 'voting', 'result', 'duel') then
       select jsonb_build_object(
                'counts', coalesce((
                  select jsonb_object_agg(target_id::text, c) from (
@@ -1867,7 +2070,7 @@ begin
              -- Who has voted, never for whom.
              'voted', case when v_game.phase = 'voting' then exists (
                select 1 from imposter_votes v where v.game_code = imposter_players.game_code and v.round = v_game.round and v.voter_id = imposter_players.id
-             ) else null end
+             ) when v_game.phase = 'guess' then guess_id is not null else null end
            ) order by joined_at, id
          ), '[]'::jsonb)
     into v_players
@@ -1877,6 +2080,9 @@ begin
     from imposter_players where game_code = v_game.code and not eliminated;
   select count(*) into v_votes
     from imposter_votes where game_code = v_game.code and round = v_game.round;
+  if v_game.phase = 'guess' then
+    select count(*) into v_votes from imposter_players where game_code = v_game.code and not eliminated and guess_id is not null;
+  end if;
 
   return jsonb_build_object(
     'code', v_game.code,
@@ -1910,11 +2116,26 @@ begin
       'doubleVote', v_game.double_vote_ready
     ) end,
     -- The shield of this round: how far the crew has come, and if the shield is ready for tonight.
-    'shield', case when v_game.round_goal > 0 and v_game.phase in ('task', 'voting', 'result', 'night') then jsonb_build_object(
+    'shield', case when v_game.round_goal > 0 and v_game.phase in ('task', 'guess', 'voting', 'result', 'night') then jsonb_build_object(
       'points', least(v_game.round_points, v_game.round_goal),
       'goal', v_game.round_goal,
-      'ready', v_game.shield_ready
+      'ready', v_game.shield_ready,
+      -- That somebody has it, never who.
+      'given', v_game.shield_ready and exists (select 1 from imposter_players where game_code = v_game.code and has_shield)
     ) else null end,
+    -- Who thinks what is only sent when the guess round is done.
+    'guess', case when v_game.phase = 'guess' then jsonb_build_object(
+      'endsIn', greatest(0, ceil(extract(epoch from (v_game.guess_ends_at - now())))::integer),
+      'open', not imposter_guess_done(v_game.code),
+      'mine', (select guess_id from imposter_players where id = v_me),
+      'list', case when imposter_guess_done(v_game.code) then (
+        select coalesce(jsonb_agg(jsonb_build_object('voterId', id, 'targetId', guess_id) order by joined_at, id), '[]'::jsonb)
+          from imposter_players where game_code = v_game.code and not eliminated and guess_id is not null
+      ) else null end
+    ) else null end,
+    'shieldOpen', v_game.phase = 'voting' and v_game.shield_ready and exists (
+      select 1 from imposter_players where id = v_me and not eliminated and shield_vote is null
+    ),
     'detectiveIds', to_jsonb(v_game.detective_ids),
     'doubleRound', case when v_game.phase = 'voting' then v_game.double_round else null end,
     'votes', v_vote_list,
@@ -1942,11 +2163,13 @@ begin
       'canSabotage', exists (select 1 from imposter_players where id = v_me and is_impostor and not eliminated and not sabotaged)
         and cardinality(v_game.sabotages) < 2
         and v_game.task_ends_at >= now() + interval '20 seconds',
-      'kind', v_game.task_kind
+      'kind', v_game.task_kind,
+      'category', v_game.task_category
     ) else null end,
     'voteEndsIn', case when v_game.phase = 'voting' and v_game.vote_ends_at is not null
       then greatest(0, ceil(extract(epoch from (v_game.vote_ends_at - now())))::integer) else null end,
     'grade', v_game.grade,
+    'categories', to_jsonb(v_game.categories),
     'pairs', v_game.pairs,
     'duel', v_duel
   );
@@ -2086,6 +2309,10 @@ revoke all on function imposter_start_game(text, text) from public;
 revoke all on function imposter_start_vote(text, text) from public;
 revoke all on function imposter_cast_vote(text, text, uuid) from public;
 revoke all on function imposter_close_vote(text, text) from public;
+revoke all on function imposter_guess_done(text) from public, anon, authenticated;
+revoke all on function imposter_guess(text, text, uuid) from public;
+revoke all on function imposter_give_shield(text) from public, anon, authenticated;
+revoke all on function imposter_shield_vote(text, text, uuid) from public;
 revoke all on function imposter_remove_player(text, text, uuid) from public;
 revoke all on function imposter_revive_player(text, text, uuid) from public;
 revoke all on function imposter_end_game(text, text) from public;
@@ -2093,6 +2320,7 @@ revoke all on function imposter_set_impostors(text, text, uuid[]) from public;
 revoke all on function imposter_kill_player(text, text, uuid) from public;
 revoke all on function imposter_start_night(text, text, integer) from public;
 revoke all on function imposter_set_grade(text, text, integer) from public;
+revoke all on function imposter_set_categories(text, text, text[]) from public;
 revoke all on function imposter_set_pairs(text, text, boolean) from public;
 revoke all on function imposter_night_pick(text, text, uuid) from public;
 revoke all on function imposter_close_night(text, text) from public;
@@ -2119,6 +2347,8 @@ grant execute on function imposter_start_game(text, text) to anon, authenticated
 grant execute on function imposter_start_vote(text, text) to anon, authenticated;
 grant execute on function imposter_cast_vote(text, text, uuid) to anon, authenticated;
 grant execute on function imposter_close_vote(text, text) to anon, authenticated;
+grant execute on function imposter_guess(text, text, uuid) to anon, authenticated;
+grant execute on function imposter_shield_vote(text, text, uuid) to anon, authenticated;
 grant execute on function imposter_remove_player(text, text, uuid) to anon, authenticated;
 grant execute on function imposter_revive_player(text, text, uuid) to anon, authenticated;
 grant execute on function imposter_end_game(text, text) to anon, authenticated;
@@ -2135,6 +2365,7 @@ grant execute on function imposter_duel_random(text, text) to anon, authenticate
 alter table imposter_duel_moves enable row level security;
 grant execute on function imposter_start_night(text, text, integer) to anon, authenticated;
 grant execute on function imposter_set_grade(text, text, integer) to anon, authenticated;
+grant execute on function imposter_set_categories(text, text, text[]) to anon, authenticated;
 grant execute on function imposter_set_pairs(text, text, boolean) to anon, authenticated;
 grant execute on function imposter_night_pick(text, text, uuid) to anon, authenticated;
 grant execute on function imposter_close_night(text, text) to anon, authenticated;
@@ -2306,4 +2537,267 @@ insert into imposter_tasks (kind, prompt, options, answer, grade, theme) values
   ('choice', 'Which word does not belong?', array['run', 'jump', 'swim', 'quickly'], 'quickly', 7, 'words'),
   ('choice', 'The clock shows 3:30. What time is it?', array['half past three', 'half past four', 'quarter past three'], 'half past three', 5, 'clock'),
   ('choice', 'The clock shows 4:45. What time is it?', array['quarter to five', 'quarter past four', 'twenty to five'], 'quarter to five', 7, 'clock')
+on conflict (prompt, answer) do nothing;
+
+-- The level of the tasks above. The easiest ones are not used in 7th and 8th grade.
+update imposter_tasks
+   set grades = case
+     when grade = 7 then '{7,8}'::integer[]
+     when grade = 0 and kind = 'choice' and (
+       prompt in ('Which is the correct spelling?', 'Which sentence is correct?', 'Which word is a verb?', 'Which word is a noun?', 'Which word is an adjective?')
+       or prompt like 'How \_\_\_ %' or prompt like 'Tom is taller%' or prompt like 'This is the \_\_\_ book%'
+     ) then '{5,6,7}'::integer[]
+     else '{5,6}'::integer[]
+   end
+ where grades is null;
+
+-- ---------------------------------------------------------------------------
+-- More English for 6th, 7th and 8th grade, riddles and maths. Safe to run again: tasks that already exist are skipped.
+-- ---------------------------------------------------------------------------
+
+insert into imposter_tasks (kind, prompt, options, answer, grade, category, grades, prompt_no, options_no, answer_no) values
+  -- English
+  ('choice', 'Yesterday we ___ a film about whales.', array['watched', 'watch', 'watches', 'watching'], 'watched', 0, 'english', '{6,7}', null, null, null),
+  ('choice', 'He ___ his homework before dinner last night.', array['did', 'does', 'do', 'done'], 'did', 0, 'english', '{6,7}', null, null, null),
+  ('choice', 'Look! The baby ___.', array['is sleeping', 'sleeps', 'sleep', 'slept'], 'is sleeping', 0, 'english', '{6,7}', null, null, null),
+  ('choice', 'I am afraid ___ spiders.', array['of', 'for', 'from', 'with'], 'of', 0, 'english', '{6,7}', null, null, null),
+  ('choice', 'We are waiting ___ the bus.', array['for', 'on', 'at', 'of'], 'for', 0, 'english', '{6,7}', null, null, null),
+  ('choice', 'This bag is ___ than that one.', array['heavier', 'heavy', 'heaviest', 'more heavy'], 'heavier', 0, 'english', '{6,7}', null, null, null),
+  ('type', 'What is the past tense of “buy”? Type one word.', '{}', 'bought', 0, 'english', '{6,7}', null, null, null),
+  ('type', 'What is the past tense of “eat”? Type one word.', '{}', 'ate', 0, 'english', '{6,7}', null, null, null),
+  ('type', 'What is the plural of “child”? Type one word.', '{}', 'children', 0, 'english', '{6,7}', null, null, null),
+  ('type', 'Unscramble the word: gebdri (you use it to cross a river)', '{}', 'bridge', 0, 'english', '{6,7}', null, null, null),
+  ('order', 'Put the words in the right order.', array['We', 'played', 'football', 'in', 'the', 'rain', 'yesterday.'], 'We played football in the rain yesterday.', 0, 'english', '{6,7}', null, null, null),
+  ('order', 'Put the words in the right order.', array['How', 'much', 'does', 'this', 'book', 'cost?'], 'How much does this book cost?', 0, 'english', '{6,7}', null, null, null),
+  ('order', 'Put the words in the right order.', array['My', 'father', 'is', 'cooking', 'dinner', 'now.'], 'My father is cooking dinner now.', 0, 'english', '{6,7}', null, null, null),
+  ('order', 'Put the words in the right order.', array['I', 'have', 'never', 'seen', 'a', 'whale.'], 'I have never seen a whale.', 0, 'english', '{6,7}', null, null, null),
+  ('choice', 'I ___ in Oslo since 2020.', array['have lived', 'live', 'lived', 'am living'], 'have lived', 7, 'english', '{7,8}', null, null, null),
+  ('choice', 'You ___ wear a helmet when you ride a bike. It is safer.', array['should', 'would', 'are', 'have'], 'should', 7, 'english', '{7,8}', null, null, null),
+  ('choice', 'She sings ___.', array['beautifully', 'beautiful', 'beauty', 'more beautiful'], 'beautifully', 7, 'english', '{7,8}', null, null, null),
+  ('choice', 'The girl ___ lives next door is my friend.', array['who', 'which', 'whose', 'what'], 'who', 7, 'english', '{7,8}', null, null, null),
+  ('type', 'What is the past tense of “teach”? Type one word.', '{}', 'taught', 7, 'english', '{7,8}', null, null, null),
+  ('type', 'What is the opposite of “arrive”? It starts with L. Type one word.', '{}', 'leave', 7, 'english', '{7,8}', null, null, null),
+  ('type', 'What do you call a person who writes books? It starts with A. Type one word.', '{}', 'author', 7, 'english', '{7,8}', null, null, null),
+  ('order', 'Put the words in the right order.', array['She', 'has', 'lived', 'here', 'for', 'ten', 'years.'], 'She has lived here for ten years.', 7, 'english', '{7,8}', null, null, null),
+  ('order', 'Put the words in the right order.', array['What', 'were', 'you', 'doing', 'last', 'night?'], 'What were you doing last night?', 7, 'english', '{7,8}', null, null, null),
+  ('order', 'Put the words in the right order.', array['I', 'would', 'like', 'to', 'visit', 'London', 'someday.'], 'I would like to visit London someday.', 7, 'english', '{7,8}', null, null, null),
+  ('order', 'Put the words in the right order.', array['He', 'is', 'the', 'fastest', 'runner', 'in', 'our', 'class.'], 'He is the fastest runner in our class.', 7, 'english', '{7,8}', null, null, null),
+  ('order', 'Put the words in the right order.', array['We', 'should', 'help', 'people', 'who', 'need', 'it.'], 'We should help people who need it.', 7, 'english', '{7,8}', null, null, null),
+  ('order', 'Put the words in the right order.', array['Have', 'you', 'ever', 'been', 'to', 'Spain?'], 'Have you ever been to Spain?', 7, 'english', '{7,8}', null, null, null),
+  ('order', 'Put the words in the right order.', array['They', 'did', 'not', 'want', 'to', 'go', 'home.'], 'They did not want to go home.', 7, 'english', '{7,8}', null, null, null),
+  ('order', 'Put the words in the right order.', array['This', 'is', 'the', 'best', 'film', 'I', 'know.'], 'This is the best film I know.', 7, 'english', '{7,8}', null, null, null),
+  ('type', 'How do you say “miljø” in English? It starts with E.', '{}', 'environment', 7, 'english', '{7,8}', null, null, null),
+  ('type', 'How do you say “kunnskap” in English? It starts with K.', '{}', 'knowledge', 7, 'english', '{7,8}', null, null, null),
+  ('choice', 'Which word means almost the same as “big”?', array['enormous', 'narrow', 'shallow', 'ancient'], 'enormous', 7, 'english', '{7,8}', null, null, null),
+  ('choice', 'If I ___ rich, I would travel around the world.', array['were', 'am', 'be', 'will be'], 'were', 0, 'english', '{8}', null, null, null),
+  ('choice', 'If you had called me, I ___ you.', array['would have helped', 'will help', 'help', 'had helped'], 'would have helped', 0, 'english', '{8}', null, null, null),
+  ('choice', 'The book ___ by a famous author.', array['was written', 'wrote', 'has written', 'is writing'], 'was written', 0, 'english', '{8}', null, null, null),
+  ('choice', 'The windows ___ every week.', array['are cleaned', 'clean', 'are cleaning', 'cleaned by'], 'are cleaned', 0, 'english', '{8}', null, null, null),
+  ('choice', 'She asked me where I ___.', array['lived', 'do live', 'did live', 'am live'], 'lived', 0, 'english', '{8}', null, null, null),
+  ('choice', 'I look forward to ___ you.', array['seeing', 'see', 'saw', 'seen'], 'seeing', 0, 'english', '{8}', null, null, null),
+  ('choice', 'There are ___ people here today than yesterday.', array['fewer', 'less', 'little', 'least'], 'fewer', 0, 'english', '{8}', null, null, null),
+  ('choice', '___ it was raining, we went for a walk.', array['Although', 'Because', 'Despite', 'So'], 'Although', 0, 'english', '{8}', null, null, null),
+  ('choice', 'Which word means almost the same as “important”?', array['significant', 'ordinary', 'silent', 'generous'], 'significant', 0, 'english', '{8}', null, null, null),
+  ('choice', 'Which word means almost the same as “begin”?', array['commence', 'conclude', 'continue', 'consider'], 'commence', 0, 'english', '{8}', null, null, null),
+  ('choice', 'Which word means the opposite of “generous”?', array['selfish', 'friendly', 'wealthy', 'careful'], 'selfish', 0, 'english', '{8}', null, null, null),
+  ('choice', '“It’s raining cats and dogs” means that …', array['it is raining a lot', 'pets are outside', 'the rain has stopped', 'animals are noisy'], 'it is raining a lot', 0, 'english', '{8}', null, null, null),
+  ('choice', '“That test was a piece of cake” means that it was …', array['very easy', 'very long', 'very sweet', 'very hard'], 'very easy', 0, 'english', '{8}', null, null, null),
+  ('choice', 'Which sentence is correct?', array['Neither of them is here.', 'Neither of them are be here.', 'Neither of they is here.', 'Neither them is here.'], 'Neither of them is here.', 0, 'english', '{8}', null, null, null),
+  ('choice', 'Which sentence is correct?', array['Your shoes are over there.', 'You’re shoes are over there.', 'Your shoes are over their.', 'You’re shoes are over their.'], 'Your shoes are over there.', 0, 'english', '{8}', null, null, null),
+  ('type', 'What is the past tense of “choose”? Type one word.', '{}', 'chose', 0, 'english', '{8}', null, null, null),
+  ('type', 'I have spoken, you have written, she has … (take). Type one word.', '{}', 'taken', 0, 'english', '{8}', null, null, null),
+  ('type', 'What is the opposite of “success”? It starts with F. Type one word.', '{}', 'failure', 0, 'english', '{8}', null, null, null),
+  ('type', 'What do you call a person who studies plants, animals or space? It starts with S. Type one word.', '{}', 'scientist', 0, 'english', '{8}', null, null, null),
+  ('type', 'How do you say “samfunn” in English? It starts with S. Type one word.', '{}', 'society', 0, 'english', '{8}', null, null, null),
+  ('type', 'How do you say “demokrati” in English? Type one word.', '{}', 'democracy', 0, 'english', '{8}', null, null, null),
+  ('type', 'Unscramble the word: zitecin (a person who belongs to a country)', '{}', 'citizen', 0, 'english', '{8}', null, null, null),
+  ('order', 'Put the words in the right order.', array['If', 'I', 'had', 'time,', 'I', 'would', 'help', 'you.'], 'If I had time, I would help you.', 0, 'english', '{8}', null, null, null),
+  ('order', 'Put the words in the right order.', array['The', 'song', 'was', 'written', 'by', 'my', 'sister.'], 'The song was written by my sister.', 0, 'english', '{8}', null, null, null),
+  ('order', 'Put the words in the right order.', array['She', 'told', 'me', 'that', 'she', 'was', 'tired.'], 'She told me that she was tired.', 0, 'english', '{8}', null, null, null),
+  ('order', 'Put the words in the right order.', array['I', 'have', 'been', 'reading', 'this', 'book', 'since', 'Monday.'], 'I have been reading this book since Monday.', 0, 'english', '{8}', null, null, null),
+  ('order', 'Put the words in the right order.', array['He', 'asked', 'me', 'if', 'I', 'could', 'swim.'], 'He asked me if I could swim.', 0, 'english', '{8}', null, null, null),
+  ('order', 'Put the words in the right order.', array['We', 'need', 'to', 'protect', 'the', 'animals', 'in', 'the', 'sea.'], 'We need to protect the animals in the sea.', 0, 'english', '{8}', null, null, null),
+  -- Riddles
+  ('choice', 'What has teeth but cannot bite?', array['A comb', 'A crocodile', 'A spoon', 'A shoe'], 'A comb', 5, 'riddle', '{5}', 'Hva har tenner, men kan ikke bite?', array['En kam', 'En krokodille', 'En skje', 'En sko'], 'En kam'),
+  ('choice', 'What goes all day but never leaves the wall?', array['A clock', 'A picture', 'A window', 'A lamp'], 'A clock', 5, 'riddle', '{5}', 'Hva går hele dagen, men forlater aldri veggen?', array['En klokke', 'Et bilde', 'Et vindu', 'En lampe'], 'En klokke'),
+  ('choice', 'What gets wetter the more it dries?', array['A towel', 'The sun', 'An umbrella', 'A hair dryer'], 'A towel', 5, 'riddle', '{5}', 'Hva blir våtere jo mer det tørker?', array['Et håndkle', 'Sola', 'En paraply', 'En hårføner'], 'Et håndkle'),
+  ('choice', 'What has a neck but no head?', array['A bottle', 'A giraffe', 'A ball', 'A swan'], 'A bottle', 5, 'riddle', '{5}', 'Hva har hals, men ikke hode?', array['En flaske', 'En sjiraff', 'En ball', 'En svane'], 'En flaske'),
+  ('choice', 'What has four legs but cannot walk?', array['A table', 'A horse', 'A snake', 'A bird'], 'A table', 5, 'riddle', '{5}', 'Hva har fire bein, men kan ikke gå?', array['Et bord', 'En hest', 'En slange', 'En fugl'], 'Et bord'),
+  ('choice', 'What is full of holes but can still hold water?', array['A sponge', 'A net', 'A fork', 'A ladder'], 'A sponge', 5, 'riddle', '{5}', 'Hva er fullt av hull, men holder likevel på vann?', array['En svamp', 'Et nett', 'En gaffel', 'En stige'], 'En svamp'),
+  ('choice', 'What goes up but never comes down?', array['Your age', 'A ball', 'A plane', 'A lift'], 'Your age', 5, 'riddle', '{5}', 'Hva går opp, men aldri ned?', array['Alderen din', 'En ball', 'Et fly', 'En heis'], 'Alderen din'),
+  ('choice', 'What belongs to you, but other people use it more than you do?', array['Your name', 'Your bed', 'Your toothbrush', 'Your shoes'], 'Your name', 5, 'riddle', '{5}', 'Hva er ditt, men brukes mest av andre?', array['Navnet ditt', 'Senga di', 'Tannbørsten din', 'Skoene dine'], 'Navnet ditt'),
+  ('choice', 'What must you break before you can eat it?', array['An egg', 'A soup', 'An ice cream', 'A tomato'], 'An egg', 5, 'riddle', '{5}', 'Hva må du knekke før du kan spise det?', array['Et egg', 'En suppe', 'En iskrem', 'En tomat'], 'Et egg'),
+  ('choice', 'What has an eye but cannot see?', array['A needle', 'A cat', 'A pirate', 'A fish'], 'A needle', 5, 'riddle', '{5}', 'Hva har et øye, men kan ikke se?', array['En nål', 'En katt', 'En pirat', 'En fisk'], 'En nål'),
+  ('choice', 'I am as light as a feather, but nobody can hold me for one hour. What am I?', array['Your breath', 'A pillow', 'A leaf', 'A sheet of paper'], 'Your breath', 5, 'riddle', '{5}', 'Jeg er lett som en fjær, men ingen kan holde meg i en time. Hva er jeg?', array['Pusten din', 'En pute', 'Et blad', 'Et papirark'], 'Pusten din'),
+  ('choice', 'I have cities but no houses, and rivers but no water. What am I?', array['A map', 'A country', 'A boat', 'A school'], 'A map', 5, 'riddle', '{5}', 'Jeg har byer, men ingen hus, og elver, men ikke vann. Hva er jeg?', array['Et kart', 'Et land', 'En båt', 'En skole'], 'Et kart'),
+  ('choice', 'What follows you in the sun but goes away in the dark?', array['Your shadow', 'Your dog', 'Your best friend', 'The moon'], 'Your shadow', 5, 'riddle', '{5}', 'Hva følger deg i sola, men blir borte i mørket?', array['Skyggen din', 'Hunden din', 'Bestevennen din', 'Månen'], 'Skyggen din'),
+  ('choice', 'Tom’s mother has three children. Two of them are called Anna and Ben. What is the third one called?', array['Tom', 'Chris', 'Dan', 'Mia'], 'Tom', 5, 'riddle', '{5}', 'Mammaen til Tom har tre barn. To av dem heter Anna og Ben. Hva heter det tredje?', array['Tom', 'Chris', 'Dan', 'Mia'], 'Tom'),
+  ('choice', 'How many months have 28 days?', array['All 12', 'Only 1', '4', 'None'], 'All 12', 5, 'riddle', '{5}', 'Hvor mange måneder har 28 dager?', array['Alle 12', 'Bare 1', '4', 'Ingen'], 'Alle 12'),
+  ('choice', 'What number comes next? 2, 4, 8, 16, …', array['32', '24', '30', '18'], '32', 0, 'riddle', '{6}', 'Hvilket tall kommer nå? 2, 4, 8, 16, …', array['32', '24', '30', '18'], '32'),
+  ('choice', 'What number comes next? 1, 4, 9, 16, …', array['25', '20', '23', '36'], '25', 0, 'riddle', '{6}', 'Hvilket tall kommer nå? 1, 4, 9, 16, …', array['25', '20', '23', '36'], '25'),
+  ('choice', 'What number comes next? 1, 1, 2, 3, 5, 8, …', array['13', '11', '12', '16'], '13', 0, 'riddle', '{6}', 'Hvilket tall kommer nå? 1, 1, 2, 3, 5, 8, …', array['13', '11', '12', '16'], '13'),
+  ('choice', 'Which is heavier: one kilo of feathers or one kilo of stones?', array['They weigh the same', 'The stones', 'The feathers', 'Nobody knows'], 'They weigh the same', 0, 'riddle', '{6}', 'Hva er tyngst: en kilo fjær eller en kilo stein?', array['De veier like mye', 'Steinene', 'Fjærene', 'Ingen vet det'], 'De veier like mye'),
+  ('choice', 'You are in a race. You pass the runner in second place. What place are you in now?', array['Second place', 'First place', 'Third place', 'Last place'], 'Second place', 0, 'riddle', '{6}', 'Du er med i et løp. Du løper forbi den som ligger på andreplass. Hvilken plass har du nå?', array['Andreplass', 'Førsteplass', 'Tredjeplass', 'Sisteplass'], 'Andreplass'),
+  ('choice', 'A farmer has 17 sheep. All but 9 run away. How many sheep are left?', array['9', '8', '17', '0'], '9', 0, 'riddle', '{6}', 'En bonde har 17 sauer. Alle unntatt 9 løper bort. Hvor mange sauer er igjen?', array['9', '8', '17', '0'], '9'),
+  ('choice', 'What can travel around the world while it stays in one corner?', array['A stamp', 'A ship', 'A plane', 'A spider'], 'A stamp', 0, 'riddle', '{6}', 'Hva kan reise verden rundt mens det sitter i et hjørne?', array['Et frimerke', 'Et skip', 'Et fly', 'En edderkopp'], 'Et frimerke'),
+  ('choice', 'The more you take away from it, the bigger it gets. What is it?', array['A hole', 'A cake', 'A mountain', 'A bag'], 'A hole', 0, 'riddle', '{6}', 'Jo mer du tar bort, jo større blir det. Hva er det?', array['Et hull', 'En kake', 'Et fjell', 'En pose'], 'Et hull'),
+  ('choice', 'What breaks as soon as you say its name?', array['Silence', 'A glass', 'A window', 'A pencil'], 'Silence', 0, 'riddle', '{6}', 'Hva blir brutt med en gang du sier navnet på det?', array['Stillheten', 'Et glass', 'Et vindu', 'En blyant'], 'Stillheten'),
+  ('choice', 'The more of these you take, the more marks you leave behind in the snow. What are they?', array['Steps', 'Photos', 'Apples', 'Baths'], 'Steps', 0, 'riddle', '{6}', 'Jo flere du tar, jo flere spor lar du bli igjen i snøen. Hva er det?', array['Skritt', 'Bilder', 'Epler', 'Bad'], 'Skritt'),
+  ('choice', 'There are 10 apples on a table. You take 3 of them. How many apples do you have?', array['3', '7', '10', '13'], '3', 0, 'riddle', '{6}', 'Det ligger 10 epler på et bord. Du tar 3 av dem. Hvor mange epler har du?', array['3', '7', '10', '13'], '3'),
+  ('choice', 'Which word is the same when you read it backwards?', array['level', 'lemon', 'letter', 'little'], 'level', 0, 'riddle', '{6}', 'Hvilket ord blir likt når du leser det baklengs?', array['regninger', 'bokhylle', 'sommeren', 'lærerne'], 'regninger'),
+  ('choice', 'Today is Wednesday. What day is it in 10 days?', array['Saturday', 'Friday', 'Sunday', 'Thursday'], 'Saturday', 0, 'riddle', '{6}', 'I dag er det onsdag. Hvilken dag er det om 10 dager?', array['Lørdag', 'Fredag', 'Søndag', 'Torsdag'], 'Lørdag'),
+  ('choice', 'What is always coming but never arrives?', array['Tomorrow', 'The bus', 'Winter', 'Your birthday'], 'Tomorrow', 0, 'riddle', '{6}', 'Hva er alltid på vei, men kommer aldri fram?', array['I morgen', 'Bussen', 'Vinteren', 'Bursdagen din'], 'I morgen'),
+  ('choice', 'Anna is taller than Ben. Carl is shorter than Ben. Who is the shortest?', array['Carl', 'Anna', 'Ben', 'We cannot know'], 'Carl', 0, 'riddle', '{6}', 'Anna er høyere enn Ben. Carl er lavere enn Ben. Hvem er lavest?', array['Carl', 'Anna', 'Ben', 'Vi kan ikke vite det'], 'Carl'),
+  ('choice', 'What number comes next? 1, 3, 6, 10, 15, …', array['21', '20', '18', '25'], '21', 7, 'riddle', '{7}', 'Hvilket tall kommer nå? 1, 3, 6, 10, 15, …', array['21', '20', '18', '25'], '21'),
+  ('choice', 'What number comes next? 100, 99, 96, 91, 84, …', array['75', '77', '74', '80'], '75', 7, 'riddle', '{7}', 'Hvilket tall kommer nå? 100, 99, 96, 91, 84, …', array['75', '77', '74', '80'], '75'),
+  ('choice', 'What letter comes next? A, C, F, J, …', array['O', 'M', 'N', 'P'], 'O', 7, 'riddle', '{7}', 'Hvilken bokstav kommer nå? A, C, F, J, …', array['O', 'M', 'N', 'P'], 'O'),
+  ('choice', 'Liam looks at a photo and says: “She is my mother’s daughter.” Who is she?', array['His sister', 'His cousin', 'His aunt', 'His grandmother'], 'His sister', 7, 'riddle', '{7}', 'Liam ser på et bilde og sier: «Hun er datteren til moren min.» Hvem er hun?', array['Søsteren hans', 'Kusina hans', 'Tanta hans', 'Bestemoren hans'], 'Søsteren hans'),
+  ('choice', 'Noah is older than Ella. Ella is older than Sara. Jonas is older than Noah. Who is the second oldest?', array['Noah', 'Jonas', 'Ella', 'Sara'], 'Noah', 7, 'riddle', '{7}', 'Noah er eldre enn Ella. Ella er eldre enn Sara. Jonas er eldre enn Noah. Hvem er nest eldst?', array['Noah', 'Jonas', 'Ella', 'Sara'], 'Noah'),
+  ('choice', 'The day before yesterday was Monday. What day is it tomorrow?', array['Thursday', 'Wednesday', 'Friday', 'Tuesday'], 'Thursday', 7, 'riddle', '{7}', 'I forgårs var det mandag. Hvilken dag er det i morgen?', array['Torsdag', 'Onsdag', 'Fredag', 'Tirsdag'], 'Torsdag'),
+  ('choice', 'Draw a big square. Divide it into 2 × 2 small squares. How many squares can you find in total?', array['5', '4', '6', '8'], '5', 7, 'riddle', '{7}', 'Tegn et stort kvadrat. Del det i 2 × 2 små kvadrater. Hvor mange kvadrater finner du til sammen?', array['5', '4', '6', '8'], '5'),
+  ('choice', 'You are in a dark, cold room with one match, a candle, an oil lamp and a fireplace. What do you light first?', array['The match', 'The candle', 'The oil lamp', 'The fireplace'], 'The match', 7, 'riddle', '{7}', 'Du er i et mørkt, kaldt rom med én fyrstikk, et stearinlys, en oljelampe og en peis. Hva tenner du først?', array['Fyrstikken', 'Stearinlyset', 'Oljelampa', 'Peisen'], 'Fyrstikken'),
+  ('choice', 'You saw a long plank into 5 pieces. How many cuts do you make?', array['4', '5', '6', '3'], '4', 7, 'riddle', '{7}', 'Du sager en lang planke i 5 biter. Hvor mange ganger må du sage?', array['4', '5', '6', '3'], '4'),
+  ('choice', 'A straight fence is 20 metres long. There is a post every 5 metres, and one at each end. How many posts are there?', array['5', '4', '6', '10'], '5', 7, 'riddle', '{7}', 'Et rett gjerde er 20 meter langt. Det står en stolpe for hver femte meter, og én i hver ende. Hvor mange stolper er det?', array['5', '4', '6', '10'], '5'),
+  ('choice', 'There is a cat in each of the 4 corners of a room. Every cat sees 3 cats. How many cats are in the room?', array['4', '12', '16', '3'], '4', 7, 'riddle', '{7}', 'Det sitter en katt i hvert av de 4 hjørnene i et rom. Hver katt ser 3 katter. Hvor mange katter er det i rommet?', array['4', '12', '16', '3'], '4'),
+  ('choice', 'I am tall when I am young and short when I am old. What am I?', array['A candle', 'A tree', 'A person', 'A mountain'], 'A candle', 7, 'riddle', '{7}', 'Jeg er lang når jeg er ny, og kort når jeg er gammel. Hva er jeg?', array['Et stearinlys', 'Et tre', 'Et menneske', 'Et fjell'], 'Et stearinlys'),
+  ('choice', 'What can fill a whole room without taking up any space?', array['Light', 'Water', 'Furniture', 'Sand'], 'Light', 7, 'riddle', '{7}', 'Hva kan fylle et helt rom uten å ta plass?', array['Lys', 'Vann', 'Møbler', 'Sand'], 'Lys'),
+  ('choice', 'I am a number. Lay me on my side and I never end. Cut me across the middle and I become two zeros. What number am I?', array['8', '0', '6', '9'], '8', 7, 'riddle', '{7}', 'Jeg er et tall. Legg meg på siden, og jeg tar aldri slutt. Del meg på midten, og jeg blir to nuller. Hvilket tall er jeg?', array['8', '0', '6', '9'], '8'),
+  ('choice', 'Four friends meet. Everybody shakes hands once with each of the others. How many handshakes are there?', array['6', '4', '8', '12'], '6', 7, 'riddle', '{7}', 'Fire venner møtes. Alle håndhilser én gang på hver av de andre. Hvor mange håndtrykk blir det?', array['6', '4', '8', '12'], '6'),
+  ('choice', '3 cats catch 3 mice in 3 minutes. How many cats do you need to catch 100 mice in 100 minutes?', array['3', '100', '33', '1'], '3', 0, 'riddle', '{8}', '3 katter fanger 3 mus på 3 minutter. Hvor mange katter trengs for å fange 100 mus på 100 minutter?', array['3', '100', '33', '1'], '3'),
+  ('choice', 'A snail is at the bottom of a 10-metre well. Every day it climbs 3 metres. Every night it slides down 2 metres. On which day does it get out?', array['Day 8', 'Day 10', 'Day 7', 'Day 4'], 'Day 8', 0, 'riddle', '{8}', 'En snegle er på bunnen av en brønn på 10 meter. Hver dag klatrer den 3 meter opp. Hver natt sklir den 2 meter ned. Hvilken dag kommer den ut?', array['Dag 8', 'Dag 10', 'Dag 7', 'Dag 4'], 'Dag 8'),
+  ('choice', 'A girl has as many brothers as sisters. Her brother has twice as many sisters as brothers. How many children are there in the family?', array['7', '5', '6', '8'], '7', 0, 'riddle', '{8}', 'Ei jente har like mange brødre som søstre. Broren hennes har dobbelt så mange søstre som brødre. Hvor mange barn er det i familien?', array['7', '5', '6', '8'], '7'),
+  ('choice', 'A bat and a ball cost 110 kroner together. The bat costs 100 kroner more than the ball. How much does the ball cost?', array['5 kroner', '10 kroner', '15 kroner', '1 krone'], '5 kroner', 0, 'riddle', '{8}', 'Et balltre og en ball koster 110 kroner til sammen. Balltreet koster 100 kroner mer enn ballen. Hva koster ballen?', array['5 kroner', '10 kroner', '15 kroner', '1 krone'], '5 kroner'),
+  ('choice', 'Water lilies cover twice as much of a lake every day. On day 48 the whole lake is covered. On which day was half of it covered?', array['Day 47', 'Day 24', 'Day 46', 'Day 36'], 'Day 47', 0, 'riddle', '{8}', 'Vannliljer dekker dobbelt så mye av et vann for hver dag. På dag 48 er hele vannet dekket. Hvilken dag var halvparten dekket?', array['Dag 47', 'Dag 24', 'Dag 46', 'Dag 36'], 'Dag 47'),
+  ('choice', 'There is a prize in one of three boxes. Only one sign is true. A: “The prize is here.” B: “The prize is not here.” C: “The prize is not in box A.” Where is the prize?', array['Box B', 'Box A', 'Box C', 'We cannot know'], 'Box B', 0, 'riddle', '{8}', 'Det er en premie i en av tre bokser. Bare ett skilt er sant. A: «Premien er her.» B: «Premien er ikke her.» C: «Premien er ikke i boks A.» Hvor er premien?', array['Boks B', 'Boks A', 'Boks C', 'Vi kan ikke vite det'], 'Boks B'),
+  ('choice', 'Ada says: “Bo is lying.” Bo says: “We are both telling the truth.” Who is telling the truth?', array['Only Ada', 'Only Bo', 'Both of them', 'Nobody'], 'Only Ada', 0, 'riddle', '{8}', 'Ada sier: «Bo lyver.» Bo sier: «Vi snakker sant begge to.» Hvem snakker sant?', array['Bare Ada', 'Bare Bo', 'Begge to', 'Ingen'], 'Bare Ada'),
+  ('choice', 'All Zogs are green. Pip is not green. What do we know for sure?', array['Pip is not a Zog', 'Pip is a Zog', 'Pip is blue', 'Everything green is a Zog'], 'Pip is not a Zog', 0, 'riddle', '{8}', 'Alle zogger er grønne. Pip er ikke grønn. Hva vet vi helt sikkert?', array['Pip er ikke en zogg', 'Pip er en zogg', 'Pip er blå', 'Alt som er grønt, er zogger'], 'Pip er ikke en zogg'),
+  ('choice', 'What number comes next? 2, 3, 5, 7, 11, …', array['13', '12', '14', '15'], '13', 0, 'riddle', '{8}', 'Hvilket tall kommer nå? 2, 3, 5, 7, 11, …', array['13', '12', '14', '15'], '13'),
+  ('choice', 'What number comes next? 1, 2, 6, 24, …', array['120', '48', '96', '72'], '120', 0, 'riddle', '{8}', 'Hvilket tall kommer nå? 1, 2, 6, 24, …', array['120', '48', '96', '72'], '120'),
+  ('choice', 'What number comes next? 3, 4, 6, 9, 13, …', array['18', '17', '19', '16'], '18', 0, 'riddle', '{8}', 'Hvilket tall kommer nå? 3, 4, 6, 9, 13, …', array['18', '17', '19', '16'], '18'),
+  ('choice', 'A drawer has 10 black and 10 white socks. It is dark. How many socks must you take to be sure that two have the same colour?', array['3', '2', '11', '10'], '3', 0, 'riddle', '{8}', 'En skuff har 10 svarte og 10 hvite sokker. Det er mørkt. Hvor mange sokker må du ta for å være sikker på at to har samme farge?', array['3', '2', '11', '10'], '3'),
+  ('choice', 'A father is 40 and his son is 10. In how many years is the father exactly twice as old as his son?', array['20', '10', '15', '30'], '20', 0, 'riddle', '{8}', 'En far er 40 år, og sønnen er 10. Om hvor mange år er faren nøyaktig dobbelt så gammel som sønnen?', array['20', '10', '15', '30'], '20'),
+  ('choice', 'Five people run a race. Anna finishes before Bo. Carl finishes after Bo but before Dina. Eva is last. Who is third?', array['Carl', 'Bo', 'Dina', 'Anna'], 'Carl', 0, 'riddle', '{8}', 'Fem personer løper et løp. Anna kommer i mål før Bo. Carl kommer etter Bo, men før Dina. Eva er sist. Hvem er nummer tre?', array['Carl', 'Bo', 'Dina', 'Anna'], 'Carl'),
+  ('choice', 'A lamp is off. You press the switch 37 times. What happens?', array['The lamp is on', 'The lamp is off', 'The lamp is half on', 'We cannot know'], 'The lamp is on', 0, 'riddle', '{8}', 'En lampe er av. Du trykker på bryteren 37 ganger. Hva skjer?', array['Lampa er på', 'Lampa er av', 'Lampa er halvt på', 'Vi kan ikke vite det'], 'Lampa er på'),
+  -- Trick questions: the obvious answer is wrong
+  ('choice', 'What do cows drink?', array['Water', 'Milk', 'Cola', 'Cocoa'], 'Water', 5, 'riddle', '{5,6}', 'Hva drikker kuer?', array['Vann', 'Melk', 'Brus', 'Kakao'], 'Vann'),
+  ('choice', 'What colour was the king’s white horse?', array['White', 'Black', 'Brown', 'Grey'], 'White', 5, 'riddle', '{5,6}', 'Hvilken farge hadde den hvite hesten til kongen?', array['Hvit', 'Svart', 'Brun', 'Grå'], 'Hvit'),
+  ('choice', 'A rooster lays an egg on top of a roof. Which way does the egg roll?', array['Roosters do not lay eggs', 'To the left', 'To the right', 'Both ways'], 'Roosters do not lay eggs', 5, 'riddle', '{5,6}', 'En hane legger et egg på toppen av et tak. Hvilken vei ruller egget?', array['Haner legger ikke egg', 'Til venstre', 'Til høyre', 'Begge veier'], 'Haner legger ikke egg'),
+  ('choice', 'Ten fish swim in a tank. Three of them drown. How many fish are left?', array['10, fish cannot drown', '7', '3', '13'], '10, fish cannot drown', 5, 'riddle', '{5,6}', 'Ti fisker svømmer i et akvarium. Tre av dem drukner. Hvor mange fisker er igjen?', array['10, fisker kan ikke drukne', '7', '3', '13'], '10, fisker kan ikke drukne'),
+  ('choice', 'What can you never eat for breakfast?', array['Dinner', 'An egg', 'A banana', 'Porridge'], 'Dinner', 5, 'riddle', '{5,6}', 'Hva kan du aldri spise til frokost?', array['Middag', 'Et egg', 'En banan', 'Grøt'], 'Middag'),
+  ('choice', 'Which word is always spelled wrong?', array['Wrong', 'Right', 'School', 'Always'], 'Wrong', 5, 'riddle', '{5,6}', 'Hvilket ord staves alltid feil?', array['Feil', 'Riktig', 'Skole', 'Alltid'], 'Feil'),
+  ('choice', 'What takes longer: one hour or 60 minutes?', array['They are the same', 'One hour', '60 minutes', 'It depends on the clock'], 'They are the same', 5, 'riddle', '{5,6}', 'Hva varer lengst: en time eller 60 minutter?', array['De er like lange', 'En time', '60 minutter', 'Det kommer an på klokka'], 'De er like lange'),
+  ('choice', 'Which hand is best for stirring hot cocoa?', array['None, use a spoon', 'The right hand', 'The left hand', 'Both hands'], 'None, use a spoon', 5, 'riddle', '{5,6}', 'Hvilken hånd er best å røre i varm kakao med?', array['Ingen, bruk en skje', 'Høyre hånd', 'Venstre hånd', 'Begge hendene'], 'Ingen, bruk en skje'),
+  ('choice', 'You are driving a bus. Five people get on and two get off. How old is the driver?', array['As old as you', '7 years', '52 years', '3 years'], 'As old as you', 5, 'riddle', '{5,6}', 'Du kjører en buss. Fem personer går på, og to går av. Hvor gammel er sjåføren?', array['Like gammel som deg', '7 år', '52 år', '3 år'], 'Like gammel som deg'),
+  ('choice', 'What do you put in a toaster?', array['Bread', 'Toast', 'Butter', 'Cheese'], 'Bread', 5, 'riddle', '{5,6}', 'Hva putter du i en brødrister?', array['Brød', 'Ristet brød', 'Smør', 'Ost'], 'Brød'),
+  ('choice', 'An electric train drives north. The wind blows south. Which way does the smoke go?', array['There is no smoke', 'North', 'South', 'Straight up'], 'There is no smoke', 7, 'riddle', '{7,8}', 'Et elektrisk tog kjører mot nord. Vinden blåser mot sør. Hvilken vei går røyken?', array['Det er ingen røyk', 'Mot nord', 'Mot sør', 'Rett opp'], 'Det er ingen røyk'),
+  ('choice', 'How much soil is there in a hole that is 2 metres deep and 1 metre wide?', array['None', '1 cubic metre', '2 cubic metres', '4 cubic metres'], 'None', 7, 'riddle', '{7,8}', 'Hvor mye jord er det i et hull som er 2 meter dypt og 1 meter bredt?', array['Ingenting', '1 kubikkmeter', '2 kubikkmeter', '4 kubikkmeter'], 'Ingenting'),
+  ('choice', 'Which mountain was the highest in the world before people discovered Mount Everest?', array['Mount Everest', 'K2', 'Mont Blanc', 'Kilimanjaro'], 'Mount Everest', 7, 'riddle', '{7,8}', 'Hvilket fjell var høyest i verden før noen oppdaget Mount Everest?', array['Mount Everest', 'K2', 'Mont Blanc', 'Kilimanjaro'], 'Mount Everest'),
+  ('choice', 'A flight takes 1 hour and 20 minutes. The flight back takes 80 minutes. Which flight is longer?', array['They take the same time', 'The first flight', 'The flight back', 'We cannot know'], 'They take the same time', 7, 'riddle', '{7,8}', 'En flytur tar 1 time og 20 minutter. Turen tilbake tar 80 minutter. Hvilken tur tar lengst tid?', array['De tar like lang tid', 'Turen dit', 'Turen tilbake', 'Vi kan ikke vite det'], 'De tar like lang tid'),
+  ('choice', 'You get three pills. You take one every half hour. How long is it from the first to the last?', array['1 hour', '1 hour and a half', '2 hours', '3 hours'], '1 hour', 7, 'riddle', '{7,8}', 'Du får tre piller. Du tar én hver halvtime. Hvor lang tid går det fra den første til den siste?', array['1 time', '1 time og en halv', '2 timer', '3 timer'], '1 time'),
+  ('choice', 'It takes 5 minutes to boil one egg. How long does it take to boil 4 eggs in the same pot?', array['5 minutes', '20 minutes', '10 minutes', '4 minutes'], '5 minutes', 7, 'riddle', '{7,8}', 'Det tar 5 minutter å koke ett egg. Hvor lang tid tar det å koke 4 egg i samme gryte?', array['5 minutter', '20 minutter', '10 minutter', '4 minutter'], '5 minutter'),
+  ('choice', 'Why do polar bears never eat penguins in the wild?', array['They live far away from each other', 'Penguins are too fast', 'Penguins taste bad', 'Polar bears only eat plants'], 'They live far away from each other', 7, 'riddle', '{7,8}', 'Hvorfor spiser isbjørner aldri pingviner i naturen?', array['De bor langt fra hverandre', 'Pingviner er for raske', 'Pingviner smaker vondt', 'Isbjørner spiser bare planter'], 'De bor langt fra hverandre'),
+  ('choice', 'What is right: “The yolk is white” or “The yolk are white”?', array['None, the yolk is yellow', 'The yolk is white', 'The yolk are white', 'Both are right'], 'None, the yolk is yellow', 7, 'riddle', '{7,8}', 'Hva er riktig: «Eggeplommen er hvit» eller «Eggeplomma er hvit»?', array['Ingen, den er gul', 'Eggeplommen er hvit', 'Eggeplomma er hvit', 'Begge er riktige'], 'Ingen, den er gul'),
+  ('choice', 'What is 30 divided by a half, plus 10?', array['70', '25', '40', '15'], '70', 7, 'riddle', '{7,8}', 'Hva er 30 delt på en halv, pluss 10?', array['70', '25', '40', '15'], '70'),
+  ('choice', 'We decide to call a dog’s tail a leg. How many legs does the dog really have?', array['4', '5', '1', '3'], '4', 7, 'riddle', '{7,8}', 'Vi bestemmer oss for å kalle halen til en hund for et bein. Hvor mange bein har hunden egentlig?', array['4', '5', '1', '3'], '4'),
+  -- Maths. The answer is always a number that is zero or more, so a phone keypad can write it
+  ('type', '7 × 8 = ?', '{}', '56', 5, 'math', '{5}', '7 × 8 = ?', null, '56'),
+  ('type', '9 × 6 = ?', '{}', '54', 5, 'math', '{5}', '9 × 6 = ?', null, '54'),
+  ('type', '56 ÷ 7 = ?', '{}', '8', 5, 'math', '{5}', '56 : 7 = ?', null, '8'),
+  ('type', '12 × 4 = ?', '{}', '48', 5, 'math', '{5}', '12 × 4 = ?', null, '48'),
+  ('type', '250 + 175 = ?', '{}', '425', 5, 'math', '{5}', '250 + 175 = ?', null, '425'),
+  ('type', '300 − 125 = ?', '{}', '175', 5, 'math', '{5}', '300 − 125 = ?', null, '175'),
+  ('type', '6 × 30 = ?', '{}', '180', 5, 'math', '{5}', '6 × 30 = ?', null, '180'),
+  ('type', 'What is half of 90?', '{}', '45', 5, 'math', '{5}', 'Hva er halvparten av 90?', null, '45'),
+  ('type', 'What is one third of 27?', '{}', '9', 5, 'math', '{5}', 'Hva er en tredel av 27?', null, '9'),
+  ('type', 'What is one quarter of 40?', '{}', '10', 5, 'math', '{5}', 'Hva er en firedel av 40?', null, '10'),
+  ('type', 'What is three quarters of 20?', '{}', '15', 5, 'math', '{5}', 'Hva er tre firedeler av 20?', null, '15'),
+  ('type', 'A film starts at 17:45 and ends at 19:00. How many minutes does it last?', '{}', '75', 5, 'math', '{5}', 'En film starter klokka 17.45 og slutter klokka 19.00. Hvor mange minutter varer den?', null, '75'),
+  ('type', 'How many minutes are there in two and a half hours?', '{}', '150', 5, 'math', '{5}', 'Hvor mange minutter er det i to og en halv time?', null, '150'),
+  ('type', 'Emma has 4 bags with 6 apples in each bag. She eats 3 apples. How many are left?', '{}', '21', 5, 'math', '{5}', 'Emma har 4 poser med 6 epler i hver. Hun spiser 3 epler. Hvor mange er igjen?', null, '21'),
+  ('type', 'Noah buys 3 ice creams for 25 kroner each. How many kroner does he pay?', '{}', '75', 5, 'math', '{5}', 'Noah kjøper 3 is til 25 kroner hver. Hvor mange kroner betaler han?', null, '75'),
+  ('type', 'You pay for a book that costs 65 kroner with a 100 kroner note. How many kroner do you get back?', '{}', '35', 5, 'math', '{5}', 'Du betaler en bok til 65 kroner med en hundrelapp. Hvor mange kroner får du igjen?', null, '35'),
+  ('type', '28 pupils make groups of 4. How many groups are there?', '{}', '7', 5, 'math', '{5}', '28 elever deler seg i grupper på 4. Hvor mange grupper blir det?', null, '7'),
+  ('type', 'A square has sides of 6 cm. How many centimetres is it all the way around?', '{}', '24', 5, 'math', '{5}', 'Et kvadrat har sider på 6 cm. Hvor mange centimeter er det rundt hele?', null, '24'),
+  ('type', 'How many centimetres are there in 3 metres?', '{}', '300', 5, 'math', '{5}', 'Hvor mange centimeter er det i 3 meter?', null, '300'),
+  ('type', 'Round 347 to the nearest hundred.', '{}', '300', 5, 'math', '{5}', 'Rund av 347 til nærmeste hundrer.', null, '300'),
+  ('type', '8 × □ = 48. Which number is missing?', '{}', '6', 5, 'math', '{5}', '8 × □ = 48. Hvilket tall mangler?', null, '6'),
+  ('type', '□ + 35 = 80. Which number is missing?', '{}', '45', 5, 'math', '{5}', '□ + 35 = 80. Hvilket tall mangler?', null, '45'),
+  ('type', 'A bus has 45 seats. 18 are empty. How many people are sitting on the bus?', '{}', '27', 5, 'math', '{5}', 'En buss har 45 seter. 18 er tomme. Hvor mange sitter på bussen?', null, '27'),
+  ('type', 'A spider has 8 legs. How many legs do 5 spiders have?', '{}', '40', 5, 'math', '{5}', 'En edderkopp har 8 bein. Hvor mange bein har 5 edderkopper?', null, '40'),
+  ('type', 'Four friends share 36 sweets equally. How many does each friend get?', '{}', '9', 5, 'math', '{5}', 'Fire venner deler 36 drops likt. Hvor mange får hver?', null, '9'),
+  ('type', '0.5 + 0.7 = ?', '{}', '1.2', 0, 'math', '{6}', '0,5 + 0,7 = ?', null, '1,2'),
+  ('type', '3.2 − 1.5 = ?', '{}', '1.7', 0, 'math', '{6}', '3,2 − 1,5 = ?', null, '1,7'),
+  ('type', '4 × 2.5 = ?', '{}', '10', 0, 'math', '{6}', '4 × 2,5 = ?', null, '10'),
+  ('type', '0.6 × 10 = ?', '{}', '6', 0, 'math', '{6}', '0,6 × 10 = ?', null, '6'),
+  ('type', '45 ÷ 10 = ?', '{}', '4.5', 0, 'math', '{6}', '45 : 10 = ?', null, '4,5'),
+  ('type', '15 × 12 = ?', '{}', '180', 0, 'math', '{6}', '15 × 12 = ?', null, '180'),
+  ('type', '144 ÷ 12 = ?', '{}', '12', 0, 'math', '{6}', '144 : 12 = ?', null, '12'),
+  ('type', 'What is 10 % of 250?', '{}', '25', 0, 'math', '{6}', 'Hva er 10 % av 250?', null, '25'),
+  ('type', 'What is 25 % of 80?', '{}', '20', 0, 'math', '{6}', 'Hva er 25 % av 80?', null, '20'),
+  ('type', 'What is 50 % of 130?', '{}', '65', 0, 'math', '{6}', 'Hva er 50 % av 130?', null, '65'),
+  ('type', 'Write one quarter as a decimal number.', '{}', '0.25', 0, 'math', '{6}', 'Skriv en firedel som desimaltall.', null, '0,25'),
+  ('type', 'Write three tenths as a decimal number.', '{}', '0.3', 0, 'math', '{6}', 'Skriv tre tideler som desimaltall.', null, '0,3'),
+  ('type', 'What is two fifths of 30?', '{}', '12', 0, 'math', '{6}', 'Hva er to femdeler av 30?', null, '12'),
+  ('type', 'A rectangle is 8 cm long and 5 cm wide. What is the area in square centimetres?', '{}', '40', 0, 'math', '{6}', 'Et rektangel er 8 cm langt og 5 cm bredt. Hva er arealet i kvadratcentimeter?', null, '40'),
+  ('type', 'A rectangle is 9 cm long and 4 cm wide. How many centimetres is it all the way around?', '{}', '26', 0, 'math', '{6}', 'Et rektangel er 9 cm langt og 4 cm bredt. Hvor mange centimeter er det rundt hele?', null, '26'),
+  ('type', 'How many grams are there in half a kilo?', '{}', '500', 0, 'math', '{6}', 'Hvor mange gram er det i en halv kilo?', null, '500'),
+  ('type', 'How many decilitres are there in 2.5 litres?', '{}', '25', 0, 'math', '{6}', 'Hvor mange desiliter er det i 2,5 liter?', null, '25'),
+  ('type', 'A jacket costs 400 kroner. You get 25 % off. How many kroner do you save?', '{}', '100', 0, 'math', '{6}', 'En jakke koster 400 kroner. Du får 25 % rabatt. Hvor mange kroner sparer du?', null, '100'),
+  ('type', 'Three tickets cost 270 kroner. How many kroner does one ticket cost?', '{}', '90', 0, 'math', '{6}', 'Tre billetter koster 270 kroner. Hvor mange kroner koster én billett?', null, '90'),
+  ('type', '5 + 3 × 4 = ?', '{}', '17', 0, 'math', '{6}', '5 + 3 × 4 = ?', null, '17'),
+  ('type', '20 − 12 ÷ 4 = ?', '{}', '17', 0, 'math', '{6}', '20 − 12 : 4 = ?', null, '17'),
+  ('type', 'What is the average of 4, 6 and 11?', '{}', '7', 0, 'math', '{6}', 'Hva er gjennomsnittet av 4, 6 og 11?', null, '7'),
+  ('type', 'The bus leaves at 8:45 and arrives at 9:20. How many minutes does the trip take?', '{}', '35', 0, 'math', '{6}', 'Bussen går klokka 8.45 og er framme klokka 9.20. Hvor mange minutter tar turen?', null, '35'),
+  ('type', 'Two angles of a triangle are 90° and 30°. How many degrees is the last angle?', '{}', '60', 0, 'math', '{6}', 'To vinkler i en trekant er 90° og 30°. Hvor mange grader er den siste vinkelen?', null, '60'),
+  ('type', 'Lucas runs 1.5 km every day for 6 days. How many kilometres is that?', '{}', '9', 0, 'math', '{6}', 'Lucas løper 1,5 km hver dag i 6 dager. Hvor mange kilometer blir det?', null, '9'),
+  ('type', '(4 + 6) × 7 = ?', '{}', '70', 7, 'math', '{7}', '(4 + 6) × 7 = ?', null, '70'),
+  ('type', '30 − 4 × 5 = ?', '{}', '10', 7, 'math', '{7}', '30 − 4 × 5 = ?', null, '10'),
+  ('type', '48 ÷ (2 + 6) = ?', '{}', '6', 7, 'math', '{7}', '48 : (2 + 6) = ?', null, '6'),
+  ('type', '0.4 × 0.5 = ?', '{}', '0.2', 7, 'math', '{7}', '0,4 × 0,5 = ?', null, '0,2'),
+  ('type', '6 ÷ 0.5 = ?', '{}', '12', 7, 'math', '{7}', '6 : 0,5 = ?', null, '12'),
+  ('type', '2.4 ÷ 4 = ?', '{}', '0.6', 7, 'math', '{7}', '2,4 : 4 = ?', null, '0,6'),
+  ('type', '−3 + 10 = ?', '{}', '7', 7, 'math', '{7}', '−3 + 10 = ?', null, '7'),
+  ('type', '4 − (−5) = ?', '{}', '9', 7, 'math', '{7}', '4 − (−5) = ?', null, '9'),
+  ('type', 'What is 15 % of 200?', '{}', '30', 7, 'math', '{7}', 'Hva er 15 % av 200?', null, '30'),
+  ('type', 'What is 30 % of 90?', '{}', '27', 7, 'math', '{7}', 'Hva er 30 % av 90?', null, '27'),
+  ('type', 'What is 5 % of 600?', '{}', '30', 7, 'math', '{7}', 'Hva er 5 % av 600?', null, '30'),
+  ('type', '12 of 48 pupils walk to school. How many per cent is that?', '{}', '25', 7, 'math', '{7}', '12 av 48 elever går til skolen. Hvor mange prosent er det?', null, '25'),
+  ('type', 'Shoes cost 800 kroner. You get 20 % off. How many kroner do you pay?', '{}', '640', 7, 'math', '{7}', 'Et par sko koster 800 kroner. Du får 20 % rabatt. Hvor mange kroner betaler du?', null, '640'),
+  ('type', 'Write three fifths as a decimal number.', '{}', '0.6', 7, 'math', '{7}', 'Skriv tre femdeler som desimaltall.', null, '0,6'),
+  ('type', 'What is one half plus one quarter, as a decimal number?', '{}', '0.75', 7, 'math', '{7}', 'Hva er en halv pluss en firedel som desimaltall?', null, '0,75'),
+  ('type', 'What is three eighths of 40?', '{}', '15', 7, 'math', '{7}', 'Hva er tre åttedeler av 40?', null, '15'),
+  ('type', 'What is the average of 12, 15 and 21?', '{}', '16', 7, 'math', '{7}', 'Hva er gjennomsnittet av 12, 15 og 21?', null, '16'),
+  ('type', 'What is the median of 3, 9, 4, 8 and 7?', '{}', '7', 7, 'math', '{7}', 'Hva er medianen av 3, 9, 4, 8 og 7?', null, '7'),
+  ('type', 'A triangle has a base of 10 cm and a height of 6 cm. What is the area in square centimetres?', '{}', '30', 7, 'math', '{7}', 'En trekant har grunnlinje 10 cm og høyde 6 cm. Hva er arealet i kvadratcentimeter?', null, '30'),
+  ('type', 'A box is 5 cm long, 4 cm wide and 3 cm high. What is the volume in cubic centimetres?', '{}', '60', 7, 'math', '{7}', 'En eske er 5 cm lang, 4 cm bred og 3 cm høy. Hva er volumet i kubikkcentimeter?', null, '60'),
+  ('type', 'A car drives 80 km in one hour. How many kilometres does it drive in two and a half hours at the same speed?', '{}', '200', 7, 'math', '{7}', 'En bil kjører 80 km på én time. Hvor mange kilometer kjører den på to og en halv time i samme fart?', null, '200'),
+  ('type', '4 buns cost 60 kroner. How many kroner do 7 buns cost?', '{}', '105', 7, 'math', '{7}', '4 boller koster 60 kroner. Hvor mange kroner koster 7 boller?', null, '105'),
+  ('type', 'x + 17 = 42. What is x?', '{}', '25', 7, 'math', '{7}', 'x + 17 = 42. Hva er x?', null, '25'),
+  ('type', '6 × x = 72. What is x?', '{}', '12', 7, 'math', '{7}', '6 × x = 72. Hva er x?', null, '12'),
+  ('type', 'It is −4 degrees in the morning. In the afternoon it is 6 degrees. How many degrees warmer is it?', '{}', '10', 7, 'math', '{7}', 'Det er −4 grader om morgenen. På ettermiddagen er det 6 grader. Hvor mange grader varmere er det blitt?', null, '10'),
+  ('type', '2x + 5 = 17. What is x?', '{}', '6', 0, 'math', '{8}', '2x + 5 = 17. Hva er x?', null, '6'),
+  ('type', '3x − 4 = 20. What is x?', '{}', '8', 0, 'math', '{8}', '3x − 4 = 20. Hva er x?', null, '8'),
+  ('type', '5x = 2x + 18. What is x?', '{}', '6', 0, 'math', '{8}', '5x = 2x + 18. Hva er x?', null, '6'),
+  ('type', 'Half of x is 14. What is x?', '{}', '28', 0, 'math', '{8}', 'Halvparten av x er 14. Hva er x?', null, '28'),
+  ('type', '4(x + 1) = 28. What is x?', '{}', '6', 0, 'math', '{8}', '4(x + 1) = 28. Hva er x?', null, '6'),
+  ('type', 'x = 3. What is 4x + 7?', '{}', '19', 0, 'math', '{8}', 'x = 3. Hva er 4x + 7?', null, '19'),
+  ('type', 'a = 5 and b = 2. What is a² − b²?', '{}', '21', 0, 'math', '{8}', 'a = 5 og b = 2. Hva er a² − b²?', null, '21'),
+  ('type', '2³ + 3² = ?', '{}', '17', 0, 'math', '{8}', '2³ + 3² = ?', null, '17'),
+  ('type', '2⁵ = ?', '{}', '32', 0, 'math', '{8}', '2⁵ = ?', null, '32'),
+  ('type', 'What is the square root of 144?', '{}', '12', 0, 'math', '{8}', 'Hva er kvadratroten av 144?', null, '12'),
+  ('type', '(−6) × (−7) = ?', '{}', '42', 0, 'math', '{8}', '(−6) × (−7) = ?', null, '42'),
+  ('type', '−8 + 3 × 5 = ?', '{}', '7', 0, 'math', '{8}', '−8 + 3 × 5 = ?', null, '7'),
+  ('type', '0.25 × 80 = ?', '{}', '20', 0, 'math', '{8}', '0,25 × 80 = ?', null, '20'),
+  ('type', 'What is 12 % of 50?', '{}', '6', 0, 'math', '{8}', 'Hva er 12 % av 50?', null, '6'),
+  ('type', '20 % of a number is 15. What is the number?', '{}', '75', 0, 'math', '{8}', '20 % av et tall er 15. Hva er tallet?', null, '75'),
+  ('type', 'A game costs 500 kroner. The price goes up by 10 %, and then down by 10 %. How many kroner does it cost now?', '{}', '495', 0, 'math', '{8}', 'Et spill koster 500 kroner. Prisen går opp 10 %, og så ned 10 %. Hvor mange kroner koster det nå?', null, '495'),
+  ('type', 'A price goes from 200 to 250 kroner. How many per cent does it go up?', '{}', '25', 0, 'math', '{8}', 'En pris går fra 200 til 250 kroner. Hvor mange prosent går den opp?', null, '25'),
+  ('type', 'Mix juice and water in the ratio 1:4. You want 10 decilitres in total. How many decilitres of juice do you need?', '{}', '2', 0, 'math', '{8}', 'Bland saft og vann i forholdet 1:4. Du vil ha 10 desiliter til sammen. Hvor mange desiliter saft trenger du?', null, '2'),
+  ('type', 'Share 60 kroner in the ratio 2:3. How many kroner is the biggest part?', '{}', '36', 0, 'math', '{8}', 'Del 60 kroner i forholdet 2:3. Hvor mange kroner er den største delen?', null, '36'),
+  ('type', 'On a map with scale 1:1000, a road is 7 cm long. How many metres is the road?', '{}', '70', 0, 'math', '{8}', 'På et kart i målestokk 1:1000 er en vei 7 cm lang. Hvor mange meter er veien?', null, '70'),
+  ('type', 'A cyclist rides 45 km in 3 hours. What is the average speed in kilometres per hour?', '{}', '15', 0, 'math', '{8}', 'En syklist sykler 45 km på 3 timer. Hva er gjennomsnittsfarten i kilometer i timen?', null, '15'),
+  ('type', 'A car drives at 60 km an hour. How many minutes does it take to drive 20 km?', '{}', '20', 0, 'math', '{8}', 'En bil kjører i 60 km i timen. Hvor mange minutter bruker den på 20 km?', null, '20'),
+  ('type', 'The area of a square is 49 square centimetres. How many centimetres is one side?', '{}', '7', 0, 'math', '{8}', 'Arealet av et kvadrat er 49 kvadratcentimeter. Hvor mange centimeter er en side?', null, '7'),
+  ('type', 'You roll a dice. How many per cent chance is there of an even number?', '{}', '50', 0, 'math', '{8}', 'Du kaster en terning. Hvor mange prosent sjanse er det for et partall?', null, '50'),
+  ('type', 'The sum of three numbers in a row is 24. What is the biggest number?', '{}', '9', 0, 'math', '{8}', 'Summen av tre tall som følger etter hverandre, er 24. Hva er det største tallet?', null, '9')
 on conflict (prompt, answer) do nothing;
