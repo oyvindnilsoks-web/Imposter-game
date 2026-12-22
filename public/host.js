@@ -56,6 +56,7 @@
     return photo ? `<img src="${esc(photo)}" alt="">` : esc(player.avatar);
   }
 
+  let rolesShown = false;
   let toastTimer;
   function toast(message) {
     const el = $('toast');
@@ -137,9 +138,10 @@
       pill('out', t('Out'));
     } else if (state.phase === 'voting' || (state.phase === 'guess' && state.guess.open)) {
       if (player.voted) pill('ok', state.phase === 'guess' ? t('Ready') : t('Voted'), 'check');
-      else pill('soft', t('Thinking …'));
+      else pill('soft', player.connected ? t('Thinking …') : t('Offline'));
     } else if (state.phase === 'task') {
-      pill(player.taskOpen ? 'info' : 'soft', `${player.taskOpen ? t('Working') : t('Waiting')} · ${player.taskCount || 0}`);
+      if (!player.connected) pill('soft', t('Offline'));
+      else pill(player.taskOpen ? 'info' : 'soft', `${player.taskOpen ? t('Working') : t('Waiting')} · ${player.taskCount || 0}`);
     } else if (!player.connected) {
       pill('soft', t('Offline'));
     }
@@ -147,7 +149,7 @@
     else if (!player.eliminated && (state.clueIds || []).includes(player.id)) pill('ok', t('Crew'), 'check');
     else if (!player.eliminated && (state.detectiveIds || []).includes(player.id)) pill('sus', t('Suspect'), 'detective');
 
-    const remove = state.phase === 'lobby' ? `<button type="button" class="remove-btn" data-remove="${esc(player.id)}" aria-label="${esc(t('Remove {name}', { name: player.name }))}">${icon('x')}</button>` : '';
+    const remove = !player.eliminated && !['over', 'ended'].includes(state.phase) ? `<button type="button" class="remove-btn" data-remove="${esc(player.id)}" aria-label="${esc(t('Remove {name}', { name: player.name }))}">${icon('x')}</button>` : '';
     return `<li class="${classes.join(' ')}" style="--i:${index}">${bar}
       <div class="avatar">${avatarHtml(player)}</div>
       <div class="name"><span class="t">${esc(player.name)}</span>${pills.length ? `<span class="pills">${pills.join('')}</span>` : ''}${votersOf(player)}</div>${remove}</li>`;
@@ -183,8 +185,13 @@
     let tied = result && result.runoffIds ? state.players.filter((player) => result.runoffIds.includes(player.id) && !player.eliminated) : [];
     if (tied.length < 2) tied = []; // en drept spiller kan ha tatt plassen i omavstemmingen
 
-    // Læreren ser alltid hvem impostorene er, når de er lagret. Tavla (/board) og elevene får aldri vite det.
-    const showImpostors = phase !== 'lobby' && impostorIds.length > 0;
+    // Rollene er skjult også for læreren, siden skjermen kan stå på storskjerm. De vises bare etter et trykk på
+    // «Vis roller», og skjules igjen når fasen skifter. Tavla (/board) og elevene får aldri vite det.
+    if (lastPhase !== phase) rolesShown = false;
+    const showImpostors = impostorIds.length > 0 && (phase === 'over' || (rolesShown && phase !== 'lobby'));
+    $('roles-btn').hidden = !impostorIds.length || ['lobby', 'over', 'ended'].includes(phase);
+    $('roles-btn').innerHTML = `${icon('eye')}${rolesShown ? t('Hide roles') : t('Show roles')}`;
+    $('roles-btn').setAttribute('aria-pressed', rolesShown);
 
     const validPick = impostorIds.length >= 1 && impostorIds.length < state.players.length - impostorIds.length;
     const enoughToStart = state.players.length >= state.minPlayers;
@@ -354,7 +361,7 @@
 
     let hint = '';
     if (phase === 'lobby' && !enoughToStart) hint = t('You need at least {n} players to start. {have} joined.', { n: state.minPlayers, have: state.players.length });
-    else if (phase === 'ready' && validPick) hint = t('Ask everyone to check their role in secret. Then start the round.');
+    else if (phase === 'ready' && validPick) hint = t('Ask everyone to check their role in secret. They can not see it after the first night starts.');
     else if (phase === 'task') hint = t('Everyone works on their phone. The vote opens automatically.');
     else if (phase === 'guess') hint = state.guess.open ? t('Nobody goes out. The board shows the guesses when all have answered.')
       : t('Let some pupils say why. Then start the vote.');
@@ -699,12 +706,29 @@
     if (watcher) watcher.refresh();
   });
 
-  // Fjern en spiller fra lobbyen (for eksempel en som er med to ganger).
+  // Sier fra hvis spillet tar slutt når spilleren fjernes. Bare læreren ser dette.
+  function removeWarning(player) {
+    const impostorIds = state.impostorIds || [];
+    if (['lobby', 'ready'].includes(state.phase) || !impostorIds.length) return '';
+    // Er rollene skjult, skal ikke spørsmålet røpe dem.
+    if (!rolesShown) return t('This can decide the game. Tap Show roles first if you want to check.');
+    const left = state.players.filter((p) => !p.eliminated && p.id !== player.id);
+    const impostors = left.filter((p) => impostorIds.includes(p.id)).length;
+    const crew = left.length - impostors;
+    if (!impostors) return t('Then the game is over, and the crew wins.');
+    if (impostors === 1 && crew === 1) return t('Then the last two players go to a duel.');
+    return impostors >= crew ? t('Then the game is over, and the impostors win.') : '';
+  }
+
+  // Fjern en spiller, i lobbyen eller midt i en runde (for eksempel når en enhet krøller seg).
   $('players').addEventListener('click', async (event) => {
     const button = event.target.closest('[data-remove]');
     if (!button || !state) return;
     const player = state.players.find((p) => p.id === button.dataset.remove);
-    if (!player || !confirm(t('Remove {name} from the game?', { name: player.name }))) return;
+    if (!player) return;
+    const text = [t('Remove {name} from the game?', { name: player.name })];
+    if (state.phase !== 'lobby') text.push(t('The player can not come back in this game.'), removeWarning(player));
+    if (!confirm(text.filter(Boolean).join('\n\n'))) return;
     try {
       await api.rpc('imposter_remove_player', { p_code: info.code, p_host_secret: info.secret, p_player: player.id });
     } catch (error) {
@@ -718,6 +742,11 @@
     closePicker();
     closeKiller();
     closeReviver();
+  });
+
+  $('roles-btn').addEventListener('click', () => {
+    rolesShown = !rolesShown;
+    render();
   });
 
   $('start-btn').addEventListener('click', () => act('imposter_start_game'));

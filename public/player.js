@@ -288,25 +288,24 @@
   }
 
   // Samme oppbygning for crew og impostorer, så skjermene ligner på avstand.
-  function missionHtml({ title, text, percent, note, button = '', team = '' }) {
-    return `<strong>${title}</strong><div class="mission-text">${text}</div>${percent == null ? '' : `<div class="progress"><div style="width:${percent}%"></div></div>`}<p>${note}</p>${button}${team ? `<p class="team-line">${esc(team)}</p>` : ''}`;
+  function missionHtml({ title, text, percent, note, button = '' }) {
+    return `<strong>${title}</strong><div class="mission-text">${text}</div>${percent == null ? '' : `<div class="progress"><div style="width:${percent}%"></div></div>`}<p>${note}</p>${button}`;
   }
 
   function renderMission() {
     const { mission, card } = state;
-    const team = teamText(state.mates);
     $('mission-box').hidden = false;
     if (card) {
       const [title, text] = CARDS[card] || [card, ''];
-      $('mission-box').innerHTML = missionHtml({ title: t('Your card'), text: esc(title), note: esc(text), team, button: `<button type="button" class="btn" id="card-btn">${t('Use it now')}</button>` });
+      $('mission-box').innerHTML = missionHtml({ title: t('Your card'), text: esc(title), note: esc(text), button: `<button type="button" class="btn" id="card-btn">${t('Use it now')}</button>` });
     } else if (mission) {
       $('mission-box').innerHTML = missionHtml({
-        title: t('Your secret mission'), text: esc(MISSIONS[mission.type] || mission.type), team,
+        title: t('Your secret mission'), text: esc(MISSIONS[mission.type] || mission.type),
         percent: (mission.progress / mission.goal) * 100,
         note: t('{n} of {total}. Finish it to get a card.', { n: mission.progress, total: mission.goal }),
       });
     } else {
-      $('mission-box').innerHTML = missionHtml({ title: t('Your secret mission'), text: t('Waiting for a new mission.'), note: '', team });
+      $('mission-box').innerHTML = missionHtml({ title: t('Your secret mission'), text: t('Waiting for a new mission.'), note: '' });
     }
   }
 
@@ -439,7 +438,9 @@
     if (!self) {
       // Læreren har fjernet deg, eller spillet har ikke deg. Du kan melde deg på igjen.
       clearSession();
-      return showJoin(t('You are not in this game. You can join again, or ask your teacher.'));
+      return showJoin(state && !['lobby', 'ended'].includes(state.phase)
+        ? t('You are out of this game. Follow it on the board. You can join the next one.')
+        : t('You are not in this game. You can join again, or ask your teacher.'));
     }
     // Ny runde med de samme spillerne: effektene og inngangsanimasjonene starter på nytt.
     if (state.series !== series) {
@@ -464,16 +465,18 @@
     // De som er ute får en lenke til Glosemester, mens spillet pågår
     $('out-note').hidden = !(self.eliminated && ['ready', 'night', 'task', 'guess', 'voting', 'result', 'duel'].includes(phase));
 
-    // Rollen kan ses så ofte man vil, så lenge rollene er lagret. Databasen avgjør.
-    // I oppgaverunden åpner knappen et hemmelig ark i stedet, likt for crew og impostorer.
-    const canPeek = Boolean(state.canSeeRole);
-    const secretMode = usesSecret();
-    $('role-bar').hidden = !canPeek;
-    document.body.classList.toggle('has-peek', canPeek);
-    $('role-peek').innerHTML = secretMode ? `${icon('lock')}${t('Secret')}` : `${icon('eye')}${t('Hold to see your role')}`;
-    if (!canPeek || secretMode) hideRole();
+    // Rollen vises bare når den er delt ut, fram til første natt, så ingen kan vise den til andre underveis.
+    // Etterpå viser knappen bare om du har skjoldet. I oppgaverunden åpner den det hemmelige arket, likt for alle.
+    const mode = peekMode();
+    const secretMode = mode === 'secret';
+    $('role-bar').hidden = !mode;
+    document.body.classList.toggle('has-peek', Boolean(mode));
+    $('role-peek').innerHTML = secretMode ? `${icon('lock')}${t('Secret')}`
+      : mode === 'shield' ? `${icon('shield')}${t('Hold to see if you have the shield')}` : `${icon('eye')}${t('Hold to see your role')}`;
+    if (mode !== holdMode) hideRole();
+    holdMode = mode;
     if (!secretMode) closeSecret();
-    if (state.canSeeRole) once(`roles-${state.code}`, () => fx.banner(t('Roles are ready. Hold the button to see yours.'), 'eye'));
+    if (mode === 'role') once(`roles-${state.code}`, () => fx.banner(t('Roles are ready. Hold the button to see yours.'), 'eye'));
 
     const game = t('Game {code}', { code: state.code });
     const step = (n) => t('Step {n} of 4', { n });
@@ -487,7 +490,7 @@
       showWait({
         avatar: avatarHtml(self),
         title: self.eliminated ? outTitle : t('The game has started'),
-        text: self.eliminated ? t('You can watch while the others play.') : state.canSeeRole ? t('Check your role. Keep it secret. Night is next.') : t('Wait for your role.'),
+        text: self.eliminated ? t('You can watch while the others play.') : state.canSeeRole ? t('Check your role now. You can not see it later.') : t('Wait for your role.'),
         photoButton: true,
       });
     } else if (phase === 'night') {
@@ -1030,8 +1033,17 @@
   $('wait-photo-btn').addEventListener('click', () => $('photo-input').click());
 
   // ---- Rollen
-  // Utenom oppgaverunden vises rollen bare mens knappen holdes inne, så ingen ser den over skulderen.
+  // Rollen vises bare før første natt, og bare mens knappen holdes inne, så ingen ser den over skulderen.
   // Crew ser en blå prikk. Impostorer ser et rødt kort med laget sitt. Teksten finnes også for skjermlesere.
+  let holdMode = null;
+  function peekMode() {
+    if (usesSecret()) return 'secret';
+    if (!state) return null;
+    if (state.phase === 'ready' && state.canSeeRole) return 'role';
+    const self = state.players.find((player) => player.id === state.meId);
+    return ['result', 'night'].includes(state.phase) && self && !self.eliminated && state.shield && state.shield.given ? 'shield' : null;
+  }
+
   function usesSecret() {
     const self = state && state.players.find((player) => player.id === state.meId);
     return Boolean(state && state.phase === 'task' && self && !self.eliminated);
@@ -1055,17 +1067,22 @@
   }
 
   async function showRole() {
-    if (!state || !state.canSeeRole || !session) return;
+    const mode = peekMode();
+    if (!['role', 'shield'].includes(mode) || !session) return;
     holding = true;
     const seen = await seeRole();
-    if (!seen || !holding) return void (holding = false); // du slapp før svaret kom
+    if (!seen || !holding || peekMode() !== mode) return void (holding = false); // du slapp før svaret kom
     const sheet = $('role-sheet');
-    const title = roleTitle(seen.role);
-    sheet.className = `role-sheet ${seen.role}`;
-    const shield = seen.shield ? `<span class="has-shield">${icon('shield-check')}${t('The shield protects you tonight')}</span>` : '';
-    sheet.innerHTML = (seen.role === 'impostor'
-      ? `<strong>${title}</strong><span>${esc(teamText(seen.mates))}</span>`
-      : `<span class="sr-only">${title}</span>`) + shield;
+    if (mode === 'shield') {
+      sheet.className = `role-sheet shield${seen.shield ? ' mine' : ''}`;
+      sheet.innerHTML = `${icon(seen.shield ? 'shield-check' : 'shield')}<strong>${seen.shield ? t('The shield protects you tonight') : t('You do not have the shield')}</strong>`;
+    } else {
+      const title = roleTitle(seen.role);
+      sheet.className = `role-sheet ${seen.role}`;
+      sheet.innerHTML = seen.role === 'impostor'
+        ? `<strong>${title}</strong><span>${esc(teamText(seen.mates))}</span>`
+        : `<span class="sr-only">${title}</span>`;
+    }
     sheet.hidden = false;
   }
 
@@ -1076,46 +1093,35 @@
     sheet.innerHTML = '';
   }
 
-  // ---- Det hemmelige arket i oppgaverunden. Crew og impostorer får et ark som ser likt ut på avstand:
-  // rollen øverst, tre rader, en lukkeknapp. For impostorer er radene sabotasjer som kan trykkes på.
+  // ---- Det hemmelige arket i oppgaverunden. Det er helt likt for alle og sier ingenting om rollen,
+  // så ingen kan bruke det til å vise hva de er. Bare impostorer får noe til å skje.
   const SABOTAGES = [
     ['time', 'clock', t('Steal time'), t('10 seconds less for everyone')],
     ['freeze', 'freeze', t('Freeze'), t('Nobody can answer for 8 seconds')],
     ['drain', 'drain', t('Drain'), t('3 points less for the shield')],
   ];
-  let secretFor = null;
+  let secretUsed = null; // runden jeg har trykket i
 
-  async function openSecret() {
+  function openSecret() {
     if (!usesSecret() || !session || $('secret').open) return;
-    const seen = await seeRole();
-    if (!seen || !usesSecret()) return;
-    secretFor = seen;
     drawSecret();
     $('secret').showModal();
   }
 
+  // Regner bare med det alle kan se, og om du har trykket. Reglene for impostorer sjekkes i databasen.
   function drawSecret() {
-    const impostor = secretFor.role === 'impostor';
-    const ready = impostor && Boolean(state.task && state.task.canSabotage);
-    const lead = impostor ? teamText(secretFor.mates) : t('Solve tasks to charge the shield and fill the team pot.');
-    const note = !impostor ? t('Watch out. The impostors can do this:')
-      : ready ? t('Pick one sabotage. Nobody sees that it was you.')
-        : state.task && (state.task.sabotages || []).length >= 2 ? t('Two sabotages are used in this round.')
-          : t('You have used your sabotage, or there is too little time left.');
-    const rows = SABOTAGES.map(([kind, name, title, text]) => {
-      const inner = `${icon(name)}<span><b>${title}</b><small>${text}</small></span>`;
-      return impostor
-        ? `<button type="button" class="secret-row" data-sabotage="${kind}" ${ready ? '' : 'disabled'}>${inner}</button>`
-        : `<div class="secret-row">${inner}</div>`;
-    }).join('');
-    $('secret').innerHTML = `<h2 id="secret-title"><i class="role-dot ${impostor ? 'impostor' : 'crew'}"></i>${roleTitle(secretFor.role)}</h2>
-      <p>${esc(lead)}</p><p class="secret-note">${note}</p>${rows}
-      <p class="secret-note">${impostor ? t('Blend in: open the tasks like everyone else. Your answers do not count.') : t('Your right answers count. Talk about who you trust before you vote.')}</p>
+    const full = (state.task.sabotages || []).length >= 2;
+    const ready = !full && secretUsed !== `${state.series}:${state.task.night}` && taskEnd - Date.now() > 20000;
+    const noDrain = !state.shield || state.shield.ready || !state.shield.points;
+    const rows = SABOTAGES.map(([kind, name, title, text]) => `<button type="button" class="secret-row" data-sabotage="${kind}" ${ready && !(kind === 'drain' && noDrain) ? '' : 'disabled'}>${icon(name)}<span><b>${title}</b><small>${text}</small></span></button>`).join('');
+    $('secret').innerHTML = `<h2 id="secret-title">${t('Sabotage')}</h2>
+      <p>${t('Everyone has this page. Only the impostors can sabotage. If you are crew, nothing happens.')}</p>
+      <p class="secret-note">${ready ? t('Pick one sabotage. Nobody sees that it was you.')
+    : full ? t('Two sabotages are used in this round.') : t('You have made your pick, or there is too little time left.')}</p>${rows}
       <button type="button" class="btn secondary" data-close>${t('Close')}</button>`;
   }
 
   function closeSecret() {
-    secretFor = null;
     if ($('secret').open) $('secret').close();
     $('secret').innerHTML = '';
   }
@@ -1125,15 +1131,13 @@
     const button = event.target.closest('[data-sabotage]');
     if (!button || button.disabled || !state.task) return;
     const { night } = state.task;
+    secretUsed = `${state.series}:${night}`;
     closeSecret();
-    try {
-      await api.rpc('imposter_sabotage', { p_code: session.code, p_secret: session.secret, p_night: night, p_kind: button.dataset.sabotage });
-    } catch (error) {
-      toast(error.message);
-    }
+    // Samme kall for alle, også crew: databasen sier nei uten at noe vises på skjermen.
+    await api.rpc('imposter_sabotage', { p_code: session.code, p_secret: session.secret, p_night: night, p_kind: button.dataset.sabotage }).catch(() => {});
     if (watcher) watcher.refresh();
   });
-  $('secret').addEventListener('close', () => { if (secretFor) closeSecret(); });
+  $('secret').addEventListener('close', closeSecret);
 
   const peek = $('role-peek');
   peek.addEventListener('click', openSecret);

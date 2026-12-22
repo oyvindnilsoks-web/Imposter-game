@@ -230,7 +230,7 @@
           <div class="b-icon">${icon('eye')}</div>
           <h2 class="b-title">${round === 0 ? t('Check your role') : t('Talk it over')}</h2>
           <p class="b-text">${round === 0
-            ? t('Hold the button on your phone to see your role. Keep it secret!')
+            ? t('Hold the button on your phone to see your role. You can not see it later!')
             : t('Who do you trust? Say it in English before the next vote.')}</p>
         </div>`;
       case 'night':

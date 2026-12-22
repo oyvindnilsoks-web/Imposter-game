@@ -297,7 +297,7 @@ window.ImposterFx = (() => {
     const shield = state.shield;
     if (!shield) return '';
     const box = (cls, name, title, side, rest) => `<div class="shield ${cls}">${icon(name)}<div class="shield-body"><div class="shield-head"><strong>${title}</strong><span>${side}</span></div>${rest}</div></div>`;
-    if (shield.given) return box('ready', 'shield-check', t('The shield is given out'), '', `<p>${state.meId ? t('One of you is safe tonight. Hold the button to see if it is you.') : t('One of you is safe tonight. It is a secret who.')}</p>`);
+    if (shield.given) return box('ready', 'shield-check', t('The shield is given out'), '', `<p>${state.players.some((p) => p.id === state.meId && !p.eliminated) ? t('One of you is safe tonight. Hold the button to see if it is you.') : t('One of you is safe tonight. It is a secret who.')}</p>`);
     if (shield.ready) return box('ready', 'shield-check', t('Shield is ready'), '', `<p>${t('A vote decides who it protects tonight.')}</p>`);
     const values = { n: shield.points, total: shield.goal };
     if (state.phase !== 'task') return box('none', 'shield', t('No shield tonight'), '', `<p>${t('The crew got {n} of {total} right answers.', values)}</p>`);

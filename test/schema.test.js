@@ -1037,7 +1037,7 @@ test('the shield protects only the player who got the most shield votes, and onl
   assert.equal(s.nightResult.shielded, true);
   assert.equal(s.nightResult.killedId, null);
   assert.equal(s.shield.ready, false, 'a new shield must be earned');
-  assert.equal(await hasShield(game, 3), false);
+  assert.equal(s.shield.given, false);
 });
 
 test('the impostors can kill anybody else, and the shield is used up', async () => {
@@ -1138,7 +1138,8 @@ test('the guess round shows who thinks what when everybody has answered, and nev
   await guess(game, 4, 0);
   s = await state(game);
   assert.equal(s.guess.open, false);
-  assert.deepEqual(s.guess.list.map((g) => [g.voterId, g.targetId]), [[0, 1], [1, 0], [2, 0], [3, 1], [4, 0]].map((p) => p.map((i) => game.players[i].id)));
+  // Sorted, because players who join in the same moment can come in any order.
+  assert.deepEqual(s.guess.list.map((g) => [g.voterId, g.targetId]).sort(), [[0, 1], [1, 0], [2, 0], [3, 1], [4, 0]].map((p) => p.map((i) => game.players[i].id)).sort());
   assert.equal(s.impostorIds, null);
   assert.equal(s.players.filter((p) => p.eliminated).length, 0, 'nobody goes out');
   await host(game, 'imposter_start_vote');
@@ -1235,18 +1236,180 @@ test('the host can remove a player in the lobby, and the name is free again', as
   assert.ok(again.playerId, 'the name can be used again');
 });
 
-test('players cannot be removed after the game has started, or when they do not exist', async () => {
-  const game = await newGame(4);
+// ---- Remove a player in the middle of the game
+
+const remove = (game, player) =>
+  rpc('imposter_remove_player', { p_code: game.code, p_host_secret: game.hostSecret, p_player: game.players[player].id });
+
+test('only players who are still in can be removed, and not when the game is over', async () => {
+  const game = await readyGame(5, [0]);
   await assert.rejects(
     rpc('imposter_remove_player', { p_code: game.code, p_host_secret: game.hostSecret, p_player: crypto.randomUUID() }),
     /Invalid choice/,
   );
-  await host(game, 'imposter_start_game');
+  await rpc('imposter_kill_player', { p_code: game.code, p_host_secret: game.hostSecret, p_player: game.players[4].id });
+  await assert.rejects(remove(game, 4), /Invalid choice/);
+  await host(game, 'imposter_end_game');
+  await assert.rejects(remove(game, 1), /game is over/);
+});
+
+test('removing the only impostor before the first round lets the host pick again', async () => {
+  const game = await readyGame(5, [0]);
+  await remove(game, 0);
+  const s = await state(game, null, true);
+  assert.equal(s.phase, 'ready');
+  assert.deepEqual(s.impostorIds, []);
+  await setImpostors(game, [1]);
+  await startNight(game);
+  assert.equal((await state(game)).phase, 'night');
+});
+
+test('removed in the vote: the vote closes when nobody else is missing', async () => {
+  const game = await startVoting(5, [0]);
+  await castAll(game, [[0, 1], [1, 2], [2, 1], [3, 1]]);
+  assert.equal((await state(game)).phase, 'voting');
+  await remove(game, 4);
+  const s = await state(game);
+  assert.equal(s.phase, 'result');
+  assert.equal(s.result.eliminatedId, game.players[1].id);
+  assert.equal(s.result.votesCast, 4);
+});
+
+test('removed in the vote: those who voted for the player vote again, with time to do it', async () => {
+  const game = await startVoting(6, [0]);
+  await castAll(game, [[0, 5], [1, 5], [2, 1], [5, 1]]);
+  await db.query("update imposter_games set vote_ends_at = now() + interval '3 seconds' where code = $1", [game.code]);
+  await remove(game, 5);
+  const s = await state(game, 1);
+  assert.equal(s.phase, 'voting');
+  assert.equal(s.myVote, null);
+  assert.equal(s.voteCount, 1, 'the vote by the player is gone too');
+  assert.equal(s.activeCount, 5);
+  assert.ok(s.voteEndsIn > 20);
+  await vote(game, 1, 2);
+});
+
+test('removed in a runoff between two: it becomes a normal vote', async () => {
+  const game = await startVoting(6, [0]);
+  await castAll(game, [[0, 1], [1, 2], [2, 1], [3, 2], [4, 1], [5, 2]]);
+  await host(game, 'imposter_start_vote');
+  assert.equal((await state(game)).inRunoff, true);
+  await remove(game, 1);
+  const s = await state(game);
+  assert.equal(s.inRunoff, false);
+  assert.equal(s.candidateIds, null);
+  await vote(game, 0, 3);
+});
+
+test('removed while a runoff waits: the next round can start', async () => {
+  const game = await startVoting(6, [0]);
+  await castAll(game, [[0, 1], [1, 2], [2, 1], [3, 2], [4, 1], [5, 2]]);
+  await remove(game, 2);
+  await startNight(game);
+  assert.equal((await state(game)).phase, 'night');
+});
+
+test('removed at night: the other impostors do not wait, and a picked player must be picked again', async () => {
+  const game = await readyGame(9, [0, 1, 2]);
+  await startNight(game);
+  await pick(game, 0, 5);
+  await remove(game, 5);
+  assert.deepEqual((await state(game, 0)).nightPicks, {});
+  await pick(game, 0, 6);
+  await pick(game, 1, 6);
+  assert.equal((await state(game)).phase, 'night');
+  await remove(game, 2);
+  const s = await state(game);
+  assert.equal(s.phase, 'task');
+  assert.equal(s.nightResult.killedId, game.players[6].id);
+});
+
+test('removing the last impostor ends the game, and one against one is a duel', async () => {
+  const game = await readyGame(5, [0]);
+  await startNight(game);
+  await remove(game, 0);
+  let s = await state(game);
+  assert.equal(s.phase, 'over');
+  assert.equal(s.winner, 'crew');
+
+  const small = await readyGame(3, [0]);
+  await startNight(small);
+  await remove(small, 1);
+  s = await state(small);
+  assert.equal(s.phase, 'duel');
+  await remove(small, 2);
+  s = await state(small);
+  assert.equal(s.phase, 'over');
+  assert.equal(s.winner, 'impostors');
+  assert.equal(s.duel, null);
+  await host(small, 'imposter_new_round');
+  assert.equal((await state(small)).phase, 'lobby');
+});
+
+test('removed in the task round: the shield goal goes down, and the shield can become ready', async () => {
+  const game = await readyGame(8, [0]);
+  await startNight(game);
+  await host(game, 'imposter_close_night');
+  const before = (await state(game)).shield.goal;
+  await db.query('update imposter_games set round_points = $2 where code = $1', [game.code, before - 1]);
+  await remove(game, 7);
+  const { shield } = await state(game);
+  assert.ok(shield.goal < before);
+  assert.equal(shield.ready, true);
+});
+
+test('the shield goes to another player when the one who has it is removed', async () => {
+  const game = await readyGame(6, [0]);
+  await db.query('update imposter_games set shield_ready = true where code = $1', [game.code]);
+  await startNight(game);
+  const holder = (await db.query('select id from imposter_players where game_code = $1 and has_shield', [game.code])).rows[0].id;
+  // Not the impostor, so the game goes on.
+  await db.query('update imposter_players set is_impostor = false where id = $1', [holder]);
+  await db.query('update imposter_players set is_impostor = true where id = (select id from imposter_players where game_code = $1 and id <> $2 limit 1)', [game.code, holder]);
+  await remove(game, game.players.findIndex((p) => p.id === holder));
+  const { rows } = await db.query('select id from imposter_players where game_code = $1 and has_shield', [game.code]);
+  assert.equal(rows.length, 1);
+});
+
+test('removed in the guess round: the round ends without them, and guesses about them are open again', async () => {
+  const guess = (game, a, b) => rpc('imposter_guess', { p_code: game.code, p_secret: game.players[a].secret, p_target: game.players[b].id });
+  const game = await readyGame(6, [0]);
+  await startNight(game);
+  await db.query('update imposter_games set night_no = 4 where code = $1', [game.code]);
+  await host(game, 'imposter_close_night');
+  await host(game, 'imposter_start_vote');
+  await guess(game, 0, 1);
+  await guess(game, 1, 4);
+  await guess(game, 2, 1);
+  await guess(game, 3, 1);
+  await remove(game, 4);
+  let s = await state(game, 1);
+  assert.equal(s.guess.open, true);
+  assert.equal(s.guess.mine, null);
+  assert.equal(s.voteCount, 3);
+  await guess(game, 1, 2);
+  await remove(game, 5);
+  s = await state(game);
+  assert.equal(s.guess.open, false);
+  assert.equal(s.guess.list.length, 4);
+});
+
+test('a removed player says nothing about roles, and the detective group is taken away', async () => {
+  const game = await readyGame(8, [0, 1]);
+  await startNight(game);
+  await db.query('update imposter_games set clue_ids = $2, detective_ids = $3 where code = $1',
+    [game.code, `{${game.players[5].id}}`, `{${game.players[1].id},${game.players[6].id}}`]);
+  await remove(game, 1);
+  await remove(game, 5);
+  const s = await state(game);
+  assert.equal(s.phase, 'night');
+  assert.equal(s.detectiveIds, null);
+  assert.equal(s.clueIds, null);
+  assert.ok(!JSON.stringify(s).includes(game.players[1].id));
   await assert.rejects(
-    rpc('imposter_remove_player', { p_code: game.code, p_host_secret: game.hostSecret, p_player: game.players[0].id }),
-    /only remove players in the lobby/,
+    rpc('imposter_join_game', { p_code: game.code, p_name: 'Player 1', p_secret: secret() }),
+    /already started/,
   );
-  assert.equal((await state(game)).players.length, 4);
 });
 
 // ---- Bring players back
@@ -1581,7 +1744,7 @@ const seeRole = (game, player) =>
 const ago = (game, player, seconds) =>
   db.query(`update imposter_players set role_seen_at = now() - make_interval(secs => $2) where id = $1`, [game.players[player].id, seconds]);
 
-test('a player can see their role as often as they like once the roles are saved', async () => {
+test('a player can see their role until the first night, and never during the game', async () => {
   const lobby = await newGame(5);
   await assert.rejects(seeRole(lobby, 0), /not ready yet/);
   const game = await readyGame(6, [0, 1]);
@@ -1595,13 +1758,17 @@ test('a player can see their role as often as they like once the roles are saved
   assert.equal(imp.role, 'impostor');
   assert.deepEqual(imp.mates, [game.players[1].id]);
 
-  // Looking again is always fine, also much later and after votes have started
+  // Looking again is fine until the first night, and not after that
   await seeRole(game, 3);
   await ago(game, 3, 3600);
   assert.equal((await seeRole(game, 3)).role, 'crew');
-  await host(game, 'imposter_start_vote');
-  assert.equal((await state(game, 4)).canSeeRole, true);
-  assert.deepEqual((await seeRole(game, 1)).mates, [game.players[0].id]);
+  await startNight(game);
+  for (const player of [1, 4]) {
+    assert.equal((await state(game, player)).canSeeRole, false);
+    assert.deepEqual(await seeRole(game, player), { role: null, mates: null, shield: false }, 'the same answer for everyone');
+  }
+  await host(game, 'imposter_close_night');
+  await assert.rejects(seeRole(game, 1), /only shown before the first round/);
 });
 
 test('a new pick of impostors gives everyone a new look', async () => {
@@ -1610,12 +1777,6 @@ test('a new pick of impostors gives everyone a new look', async () => {
   await setImpostors(game, [2]);
   assert.equal((await state(game, 3)).canSeeRole, true);
   assert.equal((await seeRole(game, 2)).role, 'impostor');
-});
-
-test('the role can also be seen in the night before the first vote', async () => {
-  const game = await readyGame(6, [0, 1]);
-  await startNight(game);
-  assert.equal((await seeRole(game, 4)).role, 'crew');
 });
 
 test('a new round gives everyone a new look', async () => {
