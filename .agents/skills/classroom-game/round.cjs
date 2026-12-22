@@ -34,8 +34,8 @@ async function run(browser) {
     page.on('pageerror', e => errors.push(e.message));
   }
   await host.addInitScript(data => localStorage.setItem('imposter-host', JSON.stringify(data)), { code, secret: h.p_host_secret });
-  await host.goto(url + '/host');
-  await board.goto(url + '/board?code=' + code);
+  await host.goto(url + '/host?lang=en');
+  await board.goto(url + '/board?lang=en&code=' + code);
   const next = id => host.locator('#' + id + '-btn:visible');
   await next('night').click();
   await host.locator('#more-box summary').click();

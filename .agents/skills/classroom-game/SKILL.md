@@ -27,7 +27,7 @@ Keep one primary action. A runoff goes straight back to voting. Check the second
 
 ## Look and text
 
-Calm surfaces, one blue action colour, red only for impostors and danger, green for the shield. No glow, gold or 3D buttons. Colours are tokens in `public/styles.css`. Every new text goes through `t()` and needs a Norwegian entry in `public/i18n.js`. When a rule changes, update `public/manual.html` too.
+Calm surfaces, one blue action colour, red only for impostors and danger, green for the shield. No glow, gold or 3D buttons. Colours are tokens in `public/styles.css`. Norwegian is the default language and the English text is the key. Every new text goes through `t()` and needs a Norwegian entry in `public/i18n.js`. When a rule changes, update `public/manual.html` too.
 
 ## Verification
 

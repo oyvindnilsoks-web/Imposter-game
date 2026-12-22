@@ -1,8 +1,8 @@
-// Språk: engelsk er standard, norsk kan velges på hver enhet.
+// Språk: norsk er standard, engelsk kan velges på hver enhet.
 // Den engelske teksten er nøkkelen. t('Hi, {name}', { name }) gir norsk hvis norsk er valgt.
 // Oppgavene, setningene elevene skal si, og navnene oversettes aldri. Det er engelsktime.
 window.ImposterI18n = (() => {
-  const KEY = 'imposter-lang';
+  const KEY = 'imposter-language'; // het imposter-lang da engelsk var standard, og de gamle valgene skal ikke gjelde
   const NO = {
     // Felles
     'The Impostor': 'The Impostor',
@@ -474,9 +474,9 @@ window.ImposterI18n = (() => {
     'You need at least 3 players to start.': 'Du trenger minst 3 spillere for å starte.',
   };
 
-  // Læreren kan sende språket med i lenken (?lang=no). Etterpå gjelder det enheten er satt til.
-  let lang = 'en';
-  try { if (localStorage.getItem(KEY) === 'no') lang = 'no'; } catch { /* privat modus */ }
+  // Norsk er standard. Læreren kan sende språket med i lenken (?lang=en). Etterpå gjelder det enheten er satt til.
+  let lang = 'no';
+  try { if (localStorage.getItem(KEY) === 'en') lang = 'en'; } catch { /* privat modus */ }
   const url = new URL(location.href);
   const wanted = url.searchParams.get('lang');
   if (wanted === 'no' || wanted === 'en') lang = wanted;
