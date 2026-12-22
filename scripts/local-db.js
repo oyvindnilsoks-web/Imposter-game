@@ -18,6 +18,7 @@ const PUBLIC_FUNCTIONS = new Set([
   'imposter_kill_player',
   'imposter_start_night',
   'imposter_set_grade',
+  'imposter_set_categories',
   'imposter_set_pairs',
   'imposter_night_pick',
   'imposter_close_night',

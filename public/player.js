@@ -3,7 +3,7 @@
   const PHOTO_KEY = 'imposter-photo';
   const api = window.ImposterApi;
   const fx = window.ImposterFx;
-  const { t, list } = window.ImposterI18n;
+  const { t, list, lang } = window.ImposterI18n;
   const { icon } = window.ImposterIcons;
   const $ = (id) => document.getElementById(id);
   const SCREENS = ['join', 'wait', 'vote', 'night', 'task', 'hangman', 'arcade', 'duel', 'result'];
@@ -604,8 +604,8 @@
         if (next.task) {
           taskEnd = Date.now() + next.task.endsIn * 1000;
           freezeEnd = Date.now() + (next.task.frozenFor || 0);
-          const { kind, night, canSabotage, sabotages } = next.task;
-          next = { ...next, task: { kind, night, canSabotage, sabotages } };
+          const { kind, category, night, canSabotage, sabotages } = next.task;
+          next = { ...next, task: { kind, category, night, canSabotage, sabotages } };
         }
         if (next.voteEndsIn != null) {
           taskEnd = Date.now() + next.voteEndsIn * 1000;
@@ -912,13 +912,20 @@
   }
 
   function drawTask() {
-    $('task-prompt').textContent = task.prompt;
+    // Gåter og matte finnes på begge språk. Engelskoppgavene er alltid på engelsk.
+    const norwegian = lang === 'no' && Boolean(task.promptNo);
+    const options = (norwegian && task.optionsNo) || task.options;
+    for (const id of ['task-prompt', 'task-built', 'task-options']) $(id).lang = norwegian ? 'nb' : 'en';
+    $('task-prompt').textContent = norwegian ? task.promptNo : task.prompt;
     const order = task.kind === 'order';
     const typed = task.kind === 'type';
     $('task-built').hidden = !order;
     $('task-check').hidden = !order && !typed;
     $('task-input').hidden = !typed;
     if (typed) {
+      const number = task.category === 'math';
+      $('task-input').inputMode = number ? 'decimal' : 'text';
+      $('task-input').placeholder = number ? t('Type the number') : t('Type your answer');
       $('task-input').value = '';
       $('task-input').disabled = false;
       $('task-check').disabled = false;
@@ -934,7 +941,7 @@
       $('task-check').disabled = built.length !== task.options.length || answering;
     } else {
       $('task-options').className = 'list grid';
-      $('task-options').innerHTML = task.options.map((option) => `<button type="button" class="row choice" data-option="${esc(option)}"><div class="name">${esc(option)}</div></button>`).join('');
+      $('task-options').innerHTML = options.map((option) => `<button type="button" class="row choice" data-option="${esc(option)}"><div class="name">${esc(option)}</div></button>`).join('');
     }
   }
 
@@ -944,17 +951,18 @@
     $('task-check').disabled = true;
     try {
       const result = await api.rpc('imposter_answer_task', { p_code: session.code, p_secret: session.secret, p_task: task.id, p_answer: text });
+      const right = (lang === 'no' && result.answerNo) || result.answer;
       const box = $('task-feedback');
       if (result.correct) {
         box.className = 'task-feedback good';
         box.textContent = result.capped ? t('Right! You have given the most points you can this round.') : t('Right!');
       } else {
         box.className = 'task-feedback bad';
-        box.textContent = t('The answer is: {answer}', { answer: result.answer });
+        box.textContent = t('The answer is: {answer}', { answer: right });
       }
       for (const el of $('task-options').querySelectorAll('.choice')) {
         el.disabled = true;
-        if (el.dataset.option === result.answer) el.classList.add('right');
+        if (el.dataset.option === right) el.classList.add('right');
         else if (el.dataset.option === text) el.classList.add('wrong');
       }
       $('task-next').hidden = false;

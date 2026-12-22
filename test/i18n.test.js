@@ -45,6 +45,11 @@ test('translations keep the same placeholders', () => {
   for (const [en, no] of Object.entries(NO)) assert.equal(holes(no), holes(en), en);
 });
 
+test('the Norwegian edition says forræder and lojal, not impostor and crew', () => {
+  const said = Object.values(NO).filter((text) => /impostor|crew/i.test(text.replace(/The Impostor/g, '')));
+  assert.deepEqual(said, []);
+});
+
 test('every icon that is used exists', () => {
   const icons = new Set([...read('public/icons.js').matchAll(/^ {4}'([\w-]+)': '</gm)].map((match) => match[1]));
   const used = [];

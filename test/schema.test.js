@@ -723,13 +723,28 @@ test('the task bank is there, and the answers never leave the database', async (
   assert.ok(rows[0].n >= 60);
   const game = await nightGame();
   const task = await nextTask(game, 3);
-  assert.deepEqual(Object.keys(task).sort(), ['id', 'kind', 'options', 'prompt']);
+  assert.deepEqual(Object.keys(task).sort(), ['category', 'id', 'kind', 'options', 'optionsNo', 'prompt', 'promptNo']);
   assert.ok(task.options.length >= 3 || task.kind === 'type', 'typed tasks have no choices');
   assert.equal('answer' in task, false);
 });
 
+// Riddles and maths can have a longer round, so tests of the clock use English tasks.
+const onlyEnglish = (game) => db.query(`update imposter_games set categories = '{english}' where code = $1`, [game.code]);
+
+test('riddles and maths get 30 seconds more in 7th, 8th and mixed, not in 5th and 6th', async () => {
+  for (const [grade, category, seconds] of [[8, 'math', 105], [0, 'riddle', 105], [5, 'math', 75], [6, 'riddle', 75], [8, 'english', 75]]) {
+    const game = await readyGame(7, [0]);
+    await db.query('update imposter_games set grade = $2, categories = array[$3] where code = $1', [game.code, grade, category]);
+    await startNight(game);
+    await host(game, 'imposter_close_night');
+    const { endsIn } = (await state(game)).task;
+    assert.ok(endsIn > seconds - 10 && endsIn <= seconds, `${category} in grade ${grade}: ${endsIn}`);
+  }
+});
+
 test('the round has a fixed rhythm: night, task round, vote, and the timers move it on', async () => {
   const game = await readyGame(7, [0, 1]);
+  await onlyEnglish(game);
   await startNight(game);
   await db.query(`update imposter_games set night_ends_at = now() - interval '1 second' where code = $1`, [game.code]);
   let s = await state(game, 2);
@@ -758,22 +773,103 @@ test('everybody gets the same kind of task in the task round, for the level of t
     /Only the host/,
   );
   const setGrade = (grade) => rpc('imposter_set_grade', { p_code: game.code, p_host_secret: game.hostSecret, p_grade: grade });
-  await assert.rejects(setGrade(6), /5th grade/);
+  await assert.rejects(setGrade(4), /grade from 5 to 8/);
   await setGrade(7);
   assert.equal((await state(game)).grade, 7);
   for (let i = 0; i < 5; i++) {
     await startNight(game);
     await host(game, 'imposter_close_night');
-    const kind = (await state(game)).task.kind;
+    const { kind, category } = (await state(game)).task;
     for (const player of [2, 3, 4]) {
       const task = await nextTask(game, player);
       assert.equal(task.kind, kind);
-      const { rows } = await db.query('select grade from imposter_tasks where id = $1', [task.id]);
-      assert.ok([0, 7].includes(rows[0].grade), 'no 5th grade tasks for 7th grade');
+      assert.equal(task.category, category);
+      const { rows } = await db.query('select grades from imposter_tasks where id = $1', [task.id]);
+      assert.ok(rows[0].grades.includes(7), 'only tasks for 7th grade');
       await answer(game, player, task.id, 'x');
     }
     await toDay(game);
   }
+});
+
+test('the host picks the categories, and the same one never comes twice in a row', async () => {
+  const game = await readyGame(7, [0]);
+  const pick = (categories, secret = game.hostSecret) => rpc('imposter_set_categories', { p_code: game.code, p_host_secret: secret, p_categories: categories });
+  assert.deepEqual((await state(game)).categories, ['english', 'riddle', 'math']);
+  await assert.rejects(pick(['math'], 'x'.repeat(20)), /Only the host/);
+  await assert.rejects(pick([]), /at least one/);
+  await assert.rejects(pick(['history']), /at least one/);
+  const play = async () => {
+    await startNight(game);
+    await host(game, 'imposter_close_night');
+    const { category } = (await state(game)).task;
+    const task = await nextTask(game, 2);
+    assert.equal(task.category, category);
+    assert.equal(Boolean(task.promptNo), category !== 'english');
+    await toDay(game);
+    return category;
+  };
+  await pick(['math', 'riddle']);
+  assert.deepEqual((await state(game)).categories, ['riddle', 'math']);
+  const seen = [];
+  for (let i = 0; i < 4; i++) seen.push(await play());
+  for (let i = 1; i < 4; i++) assert.notEqual(seen[i], seen[i - 1]);
+  await pick(['riddle']);
+  assert.equal(await play(), 'riddle');
+  assert.equal(await play(), 'riddle');
+});
+
+test('every grade has enough tasks in every category', async () => {
+  const { rows } = await db.query(`select g, category, kind, count(*)::int as n from imposter_tasks, unnest(grades) g group by 1, 2, 3`);
+  const count = (g, category) => rows.filter((row) => row.g === g && row.category === category).map((row) => row.n);
+  for (const g of [5, 6, 7, 8]) {
+    assert.equal(count(g, 'riddle')[0], 15);
+    assert.equal(count(g, 'math')[0], 25);
+    // A pupil gets 4 points per round, so every kind of English task must last for more than one round.
+    assert.equal(count(g, 'english').length, 3);
+    for (const n of count(g, 'english')) assert.ok(n >= 12, `${n} in grade ${g}`);
+  }
+  assert.equal((await db.query('select 1 from imposter_tasks where grades is null')).rows.length, 0);
+});
+
+test('every task can be answered in both languages, and never by a wrong choice', async () => {
+  const { rows } = await db.query('select * from imposter_tasks');
+  const low = (text) => text.toLowerCase();
+  for (const task of rows) {
+    const both = task.category !== 'english';
+    assert.equal(Boolean(task.prompt_no && task.answer_no), both, task.prompt);
+    if (task.kind === 'order') {
+      assert.equal(task.options.join(' '), task.answer);
+    } else if (task.kind === 'choice') {
+      const answers = [task.answer, task.answer_no].filter(Boolean).map(low);
+      for (const [options, answer] of [[task.options, task.answer], ...(both ? [[task.options_no, task.answer_no]] : [])]) {
+        assert.ok(options.length >= (both ? 4 : 3), task.prompt);
+        assert.equal(new Set(options.map(low)).size, options.length, task.prompt);
+        assert.deepEqual(options.filter((option) => answers.includes(low(option))), [answer], task.prompt);
+      }
+    }
+    if (task.category === 'math') {
+      assert.match(task.answer, /^\d+(\.\d+)?$/, 'a phone keypad can write it');
+      assert.equal(task.answer_no, task.answer.replace('.', ','));
+    }
+  }
+});
+
+test('maths takes comma, point and a unit, and riddles take both languages', async () => {
+  const game = await nightGame(7, [0]);
+  const give = async (where, text) => {
+    const { rows } = await db.query(`select id from imposter_tasks where ${where}`);
+    await db.query('update imposter_players set current_task = $2 where id = $1', [game.players[3].id, rows[0].id]);
+    return answer(game, 3, rows[0].id, text);
+  };
+  const half = `category = 'math' and answer = '0.25'`;
+  for (const text of ['0,25', '0.25', ' 0,250 ', '0,25 kr']) assert.equal((await give(half, text)).correct, true, text);
+  for (const text of ['', '25', '0,2', '0,25 0', '-0,25', 'abc', '1/4', '.', '9'.repeat(40)]) assert.equal((await give(half, text)).correct, false, text);
+  assert.equal((await give(half, 'x')).answerNo, '0,25');
+  const comb = `prompt like 'What has teeth%'`;
+  assert.equal((await give(comb, 'A comb')).correct, true);
+  assert.equal((await give(comb, 'En kam')).correct, true);
+  assert.equal((await give(comb, 'En sko')).correct, false);
 });
 
 test('a typed answer is checked without caring about capital letters or extra spaces', async () => {
@@ -872,7 +968,10 @@ test('level 1 shows one crew member who is in to everyone, as a clue', async () 
 });
 
 test('level 2 gives more time in the task rounds that follow, and no shield', async () => {
-  const game = await nightGame(8, [0, 1]);
+  const game = await readyGame(8, [0, 1]);
+  await onlyEnglish(game);
+  await startNight(game);
+  await host(game, 'imposter_close_night');
   assert.ok((await state(game)).task.endsIn <= 75);
   const goals = (await state(game)).pot.goals;
   await db.query('update imposter_games set pot = $2, pot_level = 1 where code = $1', [game.code, goals[1] - 1]);

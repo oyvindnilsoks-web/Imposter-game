@@ -7,7 +7,7 @@
   const CODE_PATTERN = /^[A-HJ-NP-Z2-9]{4}$/;
   // Keep one sentence on screen long enough for both partners to speak.
   function starter(grade, round) {
-    const prompts = grade === 7
+    const prompts = grade >= 7
       ? ['I think it’s … because …', 'I agree with … because …', 'I trust … because …']
       : ['I think it’s …', 'I trust …', 'I agree with …'];
     return prompts[(round - 1) % prompts.length];
@@ -143,7 +143,7 @@
         }
         if (next.task) {
           taskEnd = Date.now() + next.task.endsIn * 1000;
-          next = { ...next, task: { kind: next.task.kind, night: next.task.night, sabotages: next.task.sabotages } };
+          next = { ...next, task: { kind: next.task.kind, category: next.task.category, night: next.task.night, sabotages: next.task.sabotages } };
         }
         if (next.voteEndsIn != null) {
           taskEnd = Date.now() + next.voteEndsIn * 1000;
@@ -235,7 +235,9 @@
         </div>`;
       case 'task':
         return `<div class="b-scene b-task">
-          <div><h2 class="b-title">${t('Solve tasks on your phone')}</h2>
+          <div><h2 class="b-title">${{
+            english: t('Solve English tasks on your phone'), riddle: t('Solve riddles on your phone'), math: t('Solve maths on your phone'),
+          }[state.task.category] || t('Solve tasks on your phone')}</h2>
           <p class="b-text" id="task-message">${esc(fx.nightNote(state, killed))}</p></div>
           <div class="b-clock" id="clock">–:––</div>
         </div>`;

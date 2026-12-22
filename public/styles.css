@@ -415,6 +415,14 @@ button.secret-row:disabled { color: var(--muted); cursor: not-allowed; }
 #vote-progress .section-title { margin-top: 0; }
 .grade-pick { margin: 14px 0 0; font-size: 15px; font-weight: 500; }
 .grade-pick .segmented { margin-top: 6px; }
+.grade-pick .segmented:has(.wide) { display: flex; }
+.grade-pick .segmented:has(.wide) button { flex: 1; min-width: 0; }
+.grade-pick .segmented:has(.wide) .wide { flex: 1.9; }
+#category-pick { margin-top: 14px; }
+.toggles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 6px; }
+.toggles button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 6px 8px; font: inherit; color: var(--muted); background: var(--fill); border: 0; border-radius: 14px; cursor: pointer; }
+.toggles button[aria-pressed="true"] { font-weight: 600; color: var(--accent-text); background: var(--accent-soft); }
+.toggles button[aria-pressed="false"] svg { visibility: hidden; }
 .more { margin-top: 12px; }
 .more summary { display: grid; place-items: center; min-height: 44px; font-size: 15px; font-weight: 500; color: var(--accent-text); border-radius: 12px; cursor: pointer; list-style: none; }
 .more summary::-webkit-details-marker { display: none; }
@@ -478,4 +486,14 @@ button.secret-row:disabled { color: var(--muted); cursor: not-allowed; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* Lave skjermer: QR-koden, valgene og startknappen skal få plass uten å rulle. */
+#start-btn { position: sticky; bottom: 12px; z-index: 2; }
+@media (min-width: 900px) and (max-height: 900px) {
+  .host-side .qr-card .qr { width: max(132px, calc(100vh - 648px)); }
+  .host-side .qr-card .code { font-size: 30px; }
+  .host-side .qr-card .url { font-size: 13px; }
+  .host-side .grade-pick { margin-top: 10px; }
+  .host-side #category-pick { margin-top: 10px; }
 }

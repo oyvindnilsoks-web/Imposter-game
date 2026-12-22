@@ -195,7 +195,9 @@
     if (phase === 'lobby') setHero(game, t('Lobby'), t('Waiting for students to scan the QR code.'));
     else if (phase === 'ready') setHero(game, t('The game is on'), validPick ? t('Check your role. Keep it secret.') : t('Pick the impostors in secret.'));
     else if (phase === 'night') setHero(roundText, t('Night'), t('The impostors are choosing.'));
-    else if (phase === 'task') setHero(roundText, t('Task round'), t('The class solves tasks on their phones.'));
+    else if (phase === 'task') setHero(roundText, t('Task round'), {
+      english: t('The class solves English tasks on their phones.'), riddle: t('The class solves riddles on their phones.'), math: t('The class solves maths on their phones.'),
+    }[state.task.category] || t('The class solves tasks on their phones.'));
     else if (phase === 'voting') setHero(roundText, state.inRunoff ? t('Runoff vote') : t('Talk & vote'), t('The vote is open.'));
     else if (phase === 'result') setHero(roundText, t('Result'), '');
     else if (phase === 'duel') setHero(game, t('Duel!'), t('Rock, paper, scissors. First to 3 wins!'));
@@ -302,7 +304,16 @@
     $('night-btn').textContent = t('Start round {n}', { n: fx.roundNo(state) + 1 });
     $('night-btn').disabled = !nightReady;
     $('grade-pick').hidden = phase !== 'lobby' && phase !== 'ready';
-    for (const chip of $('grade-pick').querySelectorAll('[data-grade]')) chip.classList.toggle('on', Number(chip.dataset.grade) === state.grade);
+    // Mangler «categories», er databasen eldre enn oppgavetypene og nivå 6 og 8.
+    const categories = state.categories;
+    for (const chip of $('grade-pick').querySelectorAll('[data-grade]')) {
+      const on = Number(chip.dataset.grade) === state.grade;
+      chip.classList.toggle('on', on);
+      chip.setAttribute('aria-pressed', on);
+      if (['6', '8'].includes(chip.dataset.grade)) chip.hidden = !categories;
+    }
+    $('category-pick').hidden = !categories;
+    for (const chip of $('category-pick').querySelectorAll('[data-category]')) chip.setAttribute('aria-pressed', Boolean(categories && categories.includes(chip.dataset.category)));
     // Mangler «pairs», er databasen eldre enn valget.
     $('pairs-pick').hidden = phase !== 'lobby' || state.pairs === undefined;
     for (const chip of $('pairs-pick').querySelectorAll('[data-pairs]')) {
@@ -394,6 +405,23 @@
     if (watcher) watcher.refresh();
   });
 
+  $('category-pick').addEventListener('click', async (event) => {
+    const chip = event.target.closest('[data-category]');
+    if (!chip || !state || !state.categories) return;
+    const { category } = chip.dataset;
+    const next = state.categories.includes(category) ? state.categories.filter((c) => c !== category) : [...state.categories, category];
+    if (!next.length) return toast(t('Pick at least one kind of task.'));
+    // Vises med en gang, så to raske trykk ikke bygger på en gammel liste.
+    state = { ...state, categories: next };
+    view();
+    try {
+      await api.rpc('imposter_set_categories', { p_code: info.code, p_host_secret: info.secret, p_categories: next });
+    } catch (error) {
+      toast(error.message);
+    }
+    if (watcher) watcher.refresh();
+  });
+
   // Tegner bare på nytt når noe faktisk har endret seg, så animasjonene ikke starter om igjen.
   function view() {
     if (!state || !info) return;
@@ -416,7 +444,7 @@
         }
         if (next.task) {
           taskEnd = Date.now() + next.task.endsIn * 1000;
-          next = { ...next, task: { kind: next.task.kind, night: next.task.night, sabotages: next.task.sabotages } };
+          next = { ...next, task: { kind: next.task.kind, category: next.task.category, night: next.task.night, sabotages: next.task.sabotages } };
         }
         if (next.voteEndsIn != null) {
           taskEnd = Date.now() + next.voteEndsIn * 1000;
