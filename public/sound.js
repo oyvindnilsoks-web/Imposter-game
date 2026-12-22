@@ -21,6 +21,7 @@ window.ImposterSound = (() => {
   let musicBus = null;
   let sfxBus = null;
   let noise = null;
+  let hushed = false; // spillmusikken tier mens regelvideoen går
   let mood = null; // humøret vi ønsker, selv før lyden er låst opp
   let timer = null;
   const moodGain = {};
@@ -37,7 +38,7 @@ window.ImposterSound = (() => {
   };
 
   function volume() {
-    return LEVELS[level].volume;
+    return hushed ? 0 : LEVELS[level].volume;
   }
 
   function ensure() {
@@ -276,6 +277,12 @@ window.ImposterSound = (() => {
     return true;
   }
 
+  function hush(on) {
+    hushed = on;
+    applyVolume();
+    if (volume() > 0) schedule();
+  }
+
   function setMood(name) {
     if (name === mood) return;
     mood = name;
@@ -314,6 +321,7 @@ window.ImposterSound = (() => {
     setupButton,
     unlock,
     setMood,
+    hush,
     sfx,
     cycle,
     status: () => ({ unlocked: Boolean(ctx), running: Boolean(ctx) && ctx.state === 'running', level, mood }),

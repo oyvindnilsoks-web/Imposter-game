@@ -8,6 +8,8 @@ Oppgavene er for 5. til 8. trinn. Læreren velger mellom engelsk, gåter og matt
 
 **Spillmanual for elever og lærere:** [imposter-game-klassen.netlify.app/manual](https://imposter-game-klassen.netlify.app/manual). Den kan skrives ut på A4.
 
+**Regelvideo for elever (3 minutter):** trykk **Vis regelvideoen** på lærersiden eller på tavla.
+
 <p>
   <img src="public/manual/laerer-lobby.webp" alt="Lærerskjermen med QR-kode og spillerne som har blitt med" width="62%">
   <img src="public/manual/elev-oppgave.webp" alt="Elevens mobil i oppgaverunden" width="22%">
@@ -161,4 +163,5 @@ npm run vendor    # kopierer nettleserbibliotekene til public/vendor etter oppda
 - `public/` – elevside (`index.html`, `player.js`), lærerside (`host.html`, `host.js`), tavlevisning (`board.html`, `board.js`, `board.css`), felles kode (`api.js`), lyd (`sound.js`), effekter (`fx.js`) og bibliotekene i `vendor/`
 - `scripts/` – lokal testversjon og hjelpeskript
 - `public/manual.html`, `public/manual/` – spillmanualen og skjermbildene, tatt fra et spill i den lokale testversjonen
+- `public/video/`, `public/video.js` – regelvideoen med stemme og undertekster, og spilleren som viser den på lærersiden og tavla
 - Lisenser for skrift og ikoner: `public/vendor/LICENSES.md`

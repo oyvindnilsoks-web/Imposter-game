@@ -50,6 +50,7 @@
         </fieldset>
         <button class="btn" id="create-btn">Create new game</button>
         <div class="error" id="create-error" role="alert"></div>
+        <button type="button" class="btn secondary" data-video><i data-icon="play"></i>Show the rules video</button>
         <a class="btn plain" href="/manual" target="_blank" rel="noopener">Rules and guide (in Norwegian)</a>
       </section>
 
@@ -125,6 +126,7 @@
           </div>
           <div class="pot" id="pot" hidden></div>
           <a class="board-link" id="board-link" target="_blank" rel="noopener" hidden><i data-icon="screen"></i><span><b>Show the game on the board</b><small id="board-url"></small></span></a>
+          <button type="button" class="board-link" data-video><i data-icon="play"></i><span><b>Show the rules video</b><small>3 minutes, with sound and subtitles (in Norwegian)</small></span></button>
         </div>
         <div class="host-main">
           <div class="section-title"><h2>Players</h2><span id="list-count"></span></div>
@@ -185,6 +187,7 @@
   <script src="/api.js"></script>
   <script src="/fx.js"></script>
   <script src="/sound.js"></script>
+  <script src="/video.js"></script>
   <script src="/host.js"></script>
 </body>
 </html>

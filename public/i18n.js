@@ -266,6 +266,12 @@ window.ImposterI18n = (() => {
     'Next: the task round': 'Neste: oppgaverunden',
     'Tasks open when the night is over.': 'Oppgavene åpner når natten er over.',
     'Rules and guide (in Norwegian)': 'Spillmanual med regler',
+    'Show the rules video': 'Vis regelvideoen',
+    'Rules video': 'Regelvideo',
+    'Close the video': 'Lukk videoen',
+    '3 minutes, with sound and subtitles (in Norwegian)': '3 minutter, med lyd og undertekster',
+    'The video could not be played here.': 'Videoen kunne ikke spilles av her.',
+    'Open the video file': 'Åpne videofilen',
 
     // Oppgaver
     'Type your answer': 'Skriv svaret ditt',
