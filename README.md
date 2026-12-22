@@ -2,7 +2,7 @@
 
 **Et live sosialt deduksjonsspill for engelsktimen.** Elevene scanner en QR-kode med mobilen, får en hemmelig rolle, og prøver å avsløre hvem i klassen som er *impostor* før det er for sent. Underveis løser de korte engelskoppgaver for å hjelpe laget sitt. Du styrer alt fra din egen skjerm.
 
-Oppgavene er på enkel engelsk (A1–A2). Knapper og regler kan vises på engelsk eller norsk. Du trenger ingen innlogging, og elevene trenger bare en nettleser.
+Oppgavene er på enkel engelsk (A1–A2). Knapper og regler er på norsk, og kan byttes til engelsk. Du trenger ingen innlogging, og elevene trenger bare en nettleser.
 
 **Spill nå:** åpne **[imposter-game-klassen.netlify.app/host](https://imposter-game-klassen.netlify.app/host)** på din egen maskin, og **[/board](https://imposter-game-klassen.netlify.app/board)** på storskjermen.
 
@@ -35,7 +35,7 @@ Oppgavene er på enkel engelsk (A1–A2). Knapper og regler kan vises på engels
 | **Hvem** | 6–40 lag, ca. 5.–7. trinn. Et lag er én elev, eller to som deler mobil. |
 | **Tid** | Fra 20 minutter. En runde tar 4–6 minutter, og et helt spill med stor klasse kan ta mer enn én time. |
 | **Utstyr** | En skjerm for læreren, en storskjerm for `/board`, og én mobil per lag. |
-| **Språk** | Knappen **Norsk/English** øverst. Oppgavene er alltid på engelsk. |
+| **Språk** | Norsk er standard. Knappen **English** øverst bytter. Oppgavene er alltid på engelsk. |
 | **Mål** | Crew stemmer ut alle impostorene. Impostorene vinner når de er like mange som crew. |
 
 ---
@@ -78,7 +78,7 @@ Er bare én impostor og én crew igjen, avgjør en duell i stein, saks, papir. F
 **Fellespotten** varer hele spillet. Hvert lag kan gi 4 poeng per runde. Grensene er 1,5, 3, 5, 7, 9 og 12 poeng per lag:
 Spor, Ekstra tid, Detektiv, Gjenoppliving, Åpne stemmer og Dobbel stemme.
 
-**Sabotasje:** I oppgaverunden kan hver impostor trykke **Hemmelig** og velge én av tre, fram til 20 sekunder før slutt. Tavla viser hva som skjedde, aldri hvem.
+**Sabotasje:** I oppgaverunden kan hver impostor trykke **Hemmelig** og velge én av tre, fram til 20 sekunder før slutt. Det er høyst to sabotasjer per runde til sammen. Tavla viser hva som skjedde, aldri hvem.
 
 | Sabotasje | Virkning |
 |---|---|

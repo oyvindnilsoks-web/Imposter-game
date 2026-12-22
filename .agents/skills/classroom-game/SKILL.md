@@ -15,7 +15,7 @@ Start by playing one round with the local database. Write down what an active pu
 | Talk and vote | Speak to a partner, then vote | Model the sentence once | All votes or timeout |
 | Result | Look at the board | Read the result aloud | Runoff if tied, otherwise next night or end |
 
-Keep one primary action. A runoff goes straight back to voting. Check the second tie, duel, winner and replay separately. The shield is earned again every round and the sabotage limit is one per impostor per round. Use server deadlines and recheck eligibility inside SQL. Keep the board anonymous and compare public snapshots for equivalent actions by each role.
+Keep one primary action. A runoff goes straight back to voting. Check the second tie, duel, winner and replay separately. The shield is earned again every round and the sabotage limit is one per impostor and two in total per round. Use server deadlines and recheck eligibility inside SQL. Keep the board anonymous and compare public snapshots for equivalent actions by each role.
 
 ## English and inclusion
 
@@ -27,7 +27,7 @@ Keep one primary action. A runoff goes straight back to voting. Check the second
 
 ## Look and text
 
-Calm surfaces, one blue action colour, red only for impostors and danger, green for the shield. No glow, gold or 3D buttons. Colours are tokens in `public/styles.css`. Every new text goes through `t()` and needs a Norwegian entry in `public/i18n.js`. When a rule changes, update `public/manual.html` too.
+Calm surfaces, one blue action colour, red only for impostors and danger, green for the shield. No glow, gold or 3D buttons. Colours are tokens in `public/styles.css`. Norwegian is the default language and the English text is the key. Every new text goes through `t()` and needs a Norwegian entry in `public/i18n.js`. When a rule changes, update `public/manual.html` too.
 
 ## Verification
 

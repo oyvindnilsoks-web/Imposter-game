@@ -60,3 +60,26 @@ test('the manual only shows pictures that exist', () => {
 test('the pages load nothing from Google', () => {
   for (const page of pages) assert.doesNotMatch(read(`public/${page}`), /googleapis|gstatic/);
 });
+
+// Kjører i18n.js med en liten etterligning av nettleseren.
+const startLanguage = (search, saved = {}) => {
+  const store = new Map(Object.entries(saved));
+  const document = { documentElement: {}, title: '', body: null, createTreeWalker: () => ({ nextNode: () => false }), querySelectorAll: () => [] };
+  const window = {};
+  new Function('window', 'document', 'location', 'history', 'localStorage', 'NodeFilter', source)(
+    window, document, { href: `https://example.test/${search}` }, { replaceState() {} },
+    { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) }, { SHOW_TEXT: 4 });
+  return { lang: window.ImposterI18n.lang, html: document.documentElement.lang, saved: Object.fromEntries(store) };
+};
+
+test('the pages start in Norwegian, and English is a choice that is remembered', () => {
+  const first = startLanguage('');
+  assert.deepEqual([first.lang, first.html], ['no', 'nb']);
+  const english = startLanguage('?lang=en');
+  assert.deepEqual([english.lang, english.html], ['en', 'en']);
+  assert.equal(startLanguage('', english.saved).lang, 'en');
+  assert.equal(startLanguage('?lang=no', english.saved).lang, 'no');
+  assert.equal(startLanguage('?lang=xx').lang, 'no');
+  assert.equal(startLanguage('', { 'imposter-lang': 'en' }).lang, 'no', 'from when English was the default');
+  for (const page of pages) assert.match(read(`public/${page}`), /<html lang="nb"/);
+});

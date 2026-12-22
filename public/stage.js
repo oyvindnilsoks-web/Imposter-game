@@ -119,12 +119,15 @@ window.ImposterStage = (() => {
     sync();
   }
 
+  // Gulvet følger fasen: i oppgaverunden står pultene i et rutenett, og da er det ingen gulvlinje.
+  function placeGround(m) {
+    scene.ground.setPosition(0, m.cy + m.size / 2 - 2).setSize(scene.scale.width, 2).setVisible(!m.task);
+  }
+
   function layout() {
     if (!scene) return;
-    const { width, height } = scene.scale;
-    const m = latest ? metrics() : { cy: height * 0.85, size: 40 };
-    scene.ground.setPosition(0, m.cy + m.size / 2 - 2).setSize(width, 2).setVisible(!m.task);
     if (latest) sync();
+    else placeGround({ cy: scene.scale.height * 0.85, size: 40 });
     for (const member of members.values()) place(member, false);
   }
 
@@ -189,6 +192,7 @@ window.ImposterStage = (() => {
     const phase = state.phase;
     const m = metrics();
     const size = m.size;
+    placeGround(m);
     if (wrap) {
       wrap.style.setProperty('--band', `${m.band}px`);
       wrap.dataset.phase = phase;

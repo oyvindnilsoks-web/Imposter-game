@@ -1652,6 +1652,21 @@ test('sabotage: one for each impostor in a round, and nobody else can do it', as
   await assert.rejects(sabotage(game, 1, 'time', night + 1), /Too late/);
 });
 
+test('sabotage: two in a round at most, also with more impostors', async () => {
+  const game = await nightGame(12, [0, 1, 2]);
+  const { night } = (await state(game)).task;
+  const attempts = await Promise.allSettled([0, 1, 2].map((player) => sabotage(game, player, 'time', night)));
+  assert.equal(attempts.filter((a) => a.status === 'fulfilled').length, 2);
+  assert.match(attempts.find((a) => a.status === 'rejected').reason.message, /Two sabotages/);
+  assert.deepEqual((await state(game)).task.sabotages, ['time', 'time']);
+  for (const player of [0, 1, 2]) assert.equal((await state(game, player)).task.canSabotage, false);
+
+  await toDay(game);
+  await startNight(game);
+  await host(game, 'imposter_close_night');
+  assert.equal((await state(game, 2)).task.canSabotage, true, 'a new round, a new chance');
+});
+
 test('sabotage: a freeze stops every answer for a while', async () => {
   const game = await nightGame();
   const { night } = (await state(game)).task;
