@@ -1702,3 +1702,23 @@ test('two players can share a phone with both names', async () => {
   await rpc('imposter_join_game', { p_code: game.code, p_name: 'Christoffer & Alexander', p_secret: secret() });
   assert.ok((await state(game)).players.some((player) => player.name === 'Christoffer & Alexander'));
 });
+
+test('the host picks one by one or in pairs', async () => {
+  const game = await newGame(0);
+  const setPairs = (pairs, host = game.hostSecret) => rpc('imposter_set_pairs', { p_code: game.code, p_host_secret: host, p_pairs: pairs });
+  const join = (name) => rpc('imposter_join_game', { p_code: game.code, p_name: name, p_secret: secret() });
+  assert.equal((await state(game)).pairs, null, 'no choice yet');
+  await join('Ada & Bo');
+  await assert.rejects(setPairs(true, 'x'.repeat(20)), /Only the host/);
+  await setPairs(false);
+  assert.equal((await state(game)).pairs, false);
+  await assert.rejects(join('Ola & Kari'), /plays alone/);
+  await join('Ola');
+  await setPairs(true);
+  assert.equal((await state(game)).pairs, true);
+  await join('Per & Kari');
+  await join('Emma');
+  assert.equal((await state(game)).players.length, 4, 'those who have joined stay');
+  await host(game, 'imposter_start_game');
+  await assert.rejects(setPairs(false), /already started/);
+});

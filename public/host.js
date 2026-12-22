@@ -303,6 +303,13 @@
     $('night-btn').disabled = !nightReady;
     $('grade-pick').hidden = phase !== 'lobby' && phase !== 'ready';
     for (const chip of $('grade-pick').querySelectorAll('[data-grade]')) chip.classList.toggle('on', Number(chip.dataset.grade) === state.grade);
+    // Mangler «pairs», er databasen eldre enn valget.
+    $('pairs-pick').hidden = phase !== 'lobby' || state.pairs === undefined;
+    for (const chip of $('pairs-pick').querySelectorAll('[data-pairs]')) {
+      const on = state.pairs === (chip.dataset.pairs === 'yes');
+      chip.classList.toggle('on', on);
+      chip.setAttribute('aria-pressed', on);
+    }
     $('vote-btn').disabled = !canVote;
     $('close-btn').hidden = phase !== 'voting';
     $('duel-random-btn').hidden = phase !== 'duel';
@@ -361,6 +368,20 @@
     }
   }
   setInterval(tickClock, 500);
+
+  $('pairs-pick').addEventListener('click', async (event) => {
+    const chip = event.target.closest('[data-pairs]');
+    if (!chip) return;
+    const pairs = chip.dataset.pairs === 'yes';
+    if (pairs === state.pairs) return;
+    try {
+      await api.rpc('imposter_set_pairs', { p_code: info.code, p_host_secret: info.secret, p_pairs: pairs });
+      if (state.players.length) toast(t('Players who have joined stay as they are.'));
+    } catch (error) {
+      toast(error.message);
+    }
+    if (watcher) watcher.refresh();
+  });
 
   $('grade-pick').addEventListener('click', async (event) => {
     const chip = event.target.closest('[data-grade]');
@@ -428,12 +449,23 @@
     follow();
   }
 
+  const wantsPairs = () => $('create-pairs').querySelector('input:checked').value === 'yes';
+  function showPairsNote() {
+    $('pairs-note').textContent = wantsPairs()
+      ? t('Two students share one phone, one secret role and one vote. If one is left over, that student can play alone.')
+      : t('Each student has their own phone and their own secret role.');
+  }
+  $('create-pairs').addEventListener('change', showPairsNote);
+  showPairsNote();
+
   $('create-btn').addEventListener('click', async () => {
     $('create-btn').disabled = true;
     try {
       const secret = api.newSecret();
       const code = await api.rpc('imposter_create_game', { p_host_secret: secret });
       $('create-error').textContent = '';
+      // Går dette galt, virker spillet likevel, og valget kan tas i lobbyen.
+      await api.rpc('imposter_set_pairs', { p_code: code, p_host_secret: secret, p_pairs: wantsPairs() }).catch((error) => toast(error.message));
       adopt(code, secret);
     } catch (error) {
       $('create-error').textContent = error.message;

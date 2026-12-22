@@ -42,9 +42,9 @@ Oppgavene er på enkel engelsk (A1–A2). Knapper og regler er på norsk, og kan
 
 ## Kom i gang
 
-1. Åpne `/host` på din egen maskin og trykk **Lag nytt spill**.
+1. Åpne `/host` på din egen maskin velg **Én og én** eller **I par**, og trykk **Lag nytt spill**.
 2. Åpne `/board` på storskjermen og skriv koden. **Ikke vis `/host` på storskjermen: den viser hvem som er impostor.**
-3. Elevene skanner QR-koden og velger **Bare meg** eller **Vi er to**. Et par har én rolle og én stemme.
+3. Elevene skanner QR-koden og skriver navnet. Har du valgt **I par**, skriver de to navn. Et par har én rolle og én stemme. Ved oddetall velger den siste **Bare meg**.
 4. Velg nivå (5. trinn, 7. trinn eller blandet) og trykk **Start spillet**.
 5. Velg impostorer: 1 for 6–9 lag, 2 for 10–15, 3 for 16–22, 4 for flere.
 6. Elevene holder inne knappen for å se rollen sin. Trykk **Start runde 1**.
