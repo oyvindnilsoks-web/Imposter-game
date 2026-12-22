@@ -73,7 +73,9 @@ Er bare én forræder og én lojal igjen, avgjør en duell i stein, saks, papir.
 
 ## Skjold, pott og sabotasje
 
-**Skjoldet** må tjenes hver runde: 2 riktige svar per lag som er med, og 1 per lag som er ute. Da mislykkes neste drap.
+**Skjoldet** må tjenes hver runde: 2,5 riktige svar per lag som er med, og 1 per lag som er ute. I gåter og matte på 7., 8. og blandet nivå er det 2 per lag. Er skjoldet tjent, stemmer alle på hvem det skal beskytte, før den vanlige avstemningen. Den som får flest stemmer og fortsatt er med, er trygg neste natt. Bare den som har skjoldet, får vite det (hold inne rolleknappen). Velger forræderne noen andre, blir drapet som vanlig.
+
+**Mistankerunden** kommer etter oppgavene i runde 4, 8, 12 og så videre. Alle velger hvem de mistenker. Når alle har svart, eller etter 60 sekunder, viser tavla hvem som tror hva. Ingen blir stemt ut, og tavla sier ikke hvem som har rett. Læreren starter den vanlige avstemningen etterpå.
 
 **Fellespotten** varer hele spillet. Hvert lag kan gi 4 poeng per runde. Grensene er 1,5, 3, 5, 7, 9 og 12 poeng per lag:
 Spor, Ekstra tid, Detektiv, Gjenoppliving, Åpne stemmer og Dobbel stemme.

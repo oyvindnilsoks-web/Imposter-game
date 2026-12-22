@@ -368,6 +368,8 @@ input.code { font-size: 24px; font-weight: 600; text-align: center; text-transfo
 .role-sheet.crew { width: 84px; height: 84px; background: #0071e3; border: 5px solid #fff; border-radius: 50%; box-shadow: var(--float); }
 .role-sheet.impostor { display: grid; gap: 4px; width: min(88vw, 340px); padding: 18px 20px; text-align: center; color: #fff; background: #c5000f; border-radius: 22px; box-shadow: var(--float); }
 .role-sheet.impostor strong { font-size: 22px; }
+.role-sheet .has-shield { position: absolute; left: 50%; bottom: calc(100% + 12px); display: flex; align-items: center; gap: 8px; width: max-content; max-width: 88vw; padding: 10px 16px; font-weight: 600; color: #fff; background: #1d7a34; border-radius: 999px; box-shadow: var(--float); transform: translateX(-50%); }
+.role-sheet .has-shield svg { flex: none; width: 20px; height: 20px; }
 
 /* Samme høyde for crew og impostorer, så ingen ser forskjell på avstand. */
 .secret[open] { display: flex; flex-direction: column; min-height: min(530px, calc(100dvh - 24px)); }

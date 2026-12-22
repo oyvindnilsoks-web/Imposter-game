@@ -15,7 +15,7 @@ Start by playing one round with the local database. Write down what an active pu
 | Talk and vote | Speak to a partner, then vote | Model the sentence once | All votes or timeout |
 | Result | Look at the board | Read the result aloud | Runoff if tied, otherwise next night or end |
 
-Keep one primary action. A runoff goes straight back to voting. Check the second tie, duel, winner and replay separately. The shield is earned again every round and the sabotage limit is one per impostor and two in total per round. Use server deadlines and recheck eligibility inside SQL. Keep the board anonymous and compare public snapshots for equivalent actions by each role.
+Keep one primary action. A runoff goes straight back to voting. Check the second tie, duel, winner and replay separately. The shield is earned again every round, protects one player picked by a separate vote (secret: only `imposter_see_role` tells the holder), and the sabotage limit is one per impostor and two in total per round. Every fourth round has a `guess` phase between the tasks and the vote. `imposter_games` can be read by everybody, so keep secrets (shield holder, guesses) on `imposter_players`. Use server deadlines and recheck eligibility inside SQL. Keep the board anonymous and compare public snapshots for equivalent actions by each role.
 
 ## English and inclusion
 

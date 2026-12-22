@@ -160,11 +160,22 @@ create table if not exists imposter_tasks (
 -- can show who is working without showing roles.
 alter table imposter_players add column if not exists sabotaged boolean not null default false;
 
--- The shield of the round: the crew needs round_goal right answers in the task round. Then the next kill fails.
+-- The shield of the round: the crew needs round_goal right answers in the task round. Then everybody votes
+-- on who the shield protects the next night. has_shield is secret, so it is on the player: everybody can read imposter_games.
 -- sabotages lists what the impostors have done in this task round (never who), and nobody can answer until freeze_until.
 alter table imposter_games add column if not exists round_points integer not null default 0;
 alter table imposter_games add column if not exists round_goal integer not null default 0;
 alter table imposter_games add column if not exists sabotages text[] not null default '{}';
+alter table imposter_players add column if not exists has_shield boolean not null default false;
+alter table imposter_players add column if not exists shield_vote uuid;
+
+-- The guess round: after the tasks in round 4, 8, 12 and so on, everybody says who they think is an impostor.
+-- The board shows who thinks what when all have answered or the time is up. Nobody goes out, and it says nothing about roles.
+alter table imposter_games add column if not exists guess_ends_at timestamptz;
+alter table imposter_players add column if not exists guess_id uuid;
+alter table imposter_games drop constraint if exists imposter_games_phase_check;
+alter table imposter_games add constraint imposter_games_phase_check
+  check (phase in ('lobby', 'ready', 'night', 'task', 'guess', 'voting', 'result', 'duel', 'over', 'ended'));
 alter table imposter_games add column if not exists freeze_until timestamptz;
 alter table imposter_players add column if not exists task_answers integer not null default 0;
 
@@ -456,7 +467,63 @@ begin
 
   if v_phase = 'duel' then
     perform imposter_start_duel(v_game.code);
+  elsif v_phase = 'result' and v_runoff is null then
+    perform imposter_give_shield(v_game.code);
   end if;
+end;
+$$;
+
+-- Gives the shield to the player with the most shield votes, of those who are still in. A tie, or no votes, is a draw.
+create or replace function imposter_give_shield(p_code text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_to uuid;
+begin
+  if not (select shield_ready from imposter_games where code = p_code)
+     or exists (select 1 from imposter_players where game_code = p_code and has_shield and not eliminated) then
+    return;
+  end if;
+  select p.id into v_to from imposter_players p
+   where p.game_code = p_code and not p.eliminated
+   order by (select count(*) from imposter_players v where v.game_code = p_code and v.shield_vote = p.id) desc, random()
+   limit 1;
+  update imposter_players set has_shield = (id = v_to) where game_code = p_code;
+end;
+$$;
+
+-- Player: vote on who the shield protects tonight. Nobody sees the votes, and only the player who gets it is told.
+create or replace function imposter_shield_vote(p_code text, p_secret text, p_target uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games;
+  v_me uuid;
+begin
+  select * into v_game from imposter_games where code = upper(btrim(p_code)) for update;
+  if not found then
+    raise exception 'Game not found. Check the code.';
+  end if;
+  if v_game.phase <> 'voting' or not v_game.shield_ready then
+    raise exception 'There is no open vote.';
+  end if;
+  select id into v_me from imposter_players where game_code = v_game.code and secret = p_secret and not eliminated;
+  if v_me is null then
+    raise exception 'You are not in this vote.';
+  end if;
+  if p_target = v_me then
+    raise exception 'You can''t vote for yourself.';
+  end if;
+  if not exists (select 1 from imposter_players where id = p_target and game_code = v_game.code and not eliminated) then
+    raise exception 'Invalid choice.';
+  end if;
+  update imposter_players set shield_vote = p_target where id = v_me;
 end;
 $$;
 
@@ -610,6 +677,60 @@ begin
 end;
 $$;
 
+-- Everybody has answered, or the time is up.
+create or replace function imposter_guess_done(p_code text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select g.guess_ends_at <= now()
+      or not exists (select 1 from imposter_players where game_code = g.code and not eliminated and guess_id is null)
+    from imposter_games g where g.code = p_code;
+$$;
+
+-- Player: say who you think is an impostor, in the guess round. The class sees it on the board afterwards.
+create or replace function imposter_guess(p_code text, p_secret text, p_target uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games;
+  v_me uuid;
+begin
+  select * into v_game from imposter_games where code = upper(btrim(p_code)) for update;
+  if not found then
+    raise exception 'Game not found. Check the code.';
+  end if;
+  if v_game.phase <> 'guess' or imposter_guess_done(v_game.code) then
+    raise exception 'Too late!';
+  end if;
+  select id into v_me from imposter_players where game_code = v_game.code and secret = p_secret and not eliminated;
+  if v_me is null then
+    raise exception 'You are not in this vote.';
+  end if;
+  if p_target = v_me then
+    raise exception 'You can''t vote for yourself.';
+  end if;
+  if not exists (select 1 from imposter_players where id = p_target and game_code = v_game.code and not eliminated) then
+    raise exception 'Invalid choice.';
+  end if;
+  update imposter_players set guess_id = p_target where id = v_me and guess_id is null;
+  if not found then
+    raise exception 'You have already voted.';
+  end if;
+  -- The last answer ends the round. That also tells every screen to fetch the answers.
+  update imposter_games
+     set vote_count = (select count(*) from imposter_players where game_code = v_game.code and guess_id is not null),
+         guess_ends_at = case when imposter_guess_done(v_game.code) then now() else guess_ends_at end,
+         updated_at = now()
+   where code = v_game.code;
+end;
+$$;
+
 -- Host: open the vote for the next round. After a tie it is a runoff between the tied players.
 -- Opens the vote. Used by the host, and by the task round when its time is up.
 create or replace function imposter_start_vote_internal(p_code text)
@@ -628,6 +749,20 @@ begin
     raise exception 'At least two players must be left to vote.';
   end if;
 
+  -- Every fourth round there is a guess round between the tasks and the vote.
+  if v_game.phase = 'task' and v_game.night_no > 0 and v_game.night_no % 4 = 0 and v_game.runoff_ids is null then
+    update imposter_players set guess_id = null where game_code = v_game.code;
+    update imposter_games
+       set phase = 'guess',
+           guess_ends_at = now() + interval '60 seconds',
+           vote_count = 0,
+           task_ends_at = null,
+           task_kind = null,
+           updated_at = now()
+     where code = v_game.code;
+    return;
+  end if;
+
   update imposter_games
      set phase = 'voting',
          round = round + 1,
@@ -639,7 +774,8 @@ begin
          night_result = null,
          task_ends_at = null,
          task_kind = null,
-         vote_ends_at = now() + interval '90 seconds',
+         -- With a shield there are two votes on the phone, so it takes a little longer.
+         vote_ends_at = now() + interval '90 seconds' + case when shield_ready then interval '15 seconds' else interval '0' end,
          double_round = double_vote_ready,
          double_vote_ready = false,
          updated_at = now()
@@ -658,7 +794,7 @@ declare
   v_impostors integer;
   v_crew integer;
 begin
-  if v_game.phase not in ('ready', 'result', 'task') then
+  if v_game.phase not in ('ready', 'result', 'task', 'guess') then
     raise exception 'You can''t start a vote now.';
   end if;
 
@@ -829,6 +965,8 @@ declare
   v_back text;
   v_category text;
   v_shielded boolean := false;
+  v_holder uuid;
+  v_long boolean;
   r record;
 begin
   select * into v_game from imposter_games where code = p_code;
@@ -856,9 +994,10 @@ begin
      limit 1;
   end if;
 
-  -- A shield from the pot stops the kill, once.
-  if v_target is not null and v_game.shield_ready then
-    v_target := null;
+  -- The shield saves the player who has it, and nobody else. With a double kill the other player still dies.
+  select id into v_holder from imposter_players where game_code = v_game.code and has_shield;
+  if v_game.shield_ready and v_holder in (v_target, v_second) then
+    v_target := case when v_target = v_holder then v_second else v_target end;
     v_second := null;
     v_shielded := true;
   end if;
@@ -876,10 +1015,11 @@ begin
   -- The category of the round. Not the same as last time when the host has picked more than one.
   select c into v_category from unnest(v_game.categories) c
    order by (c is not distinct from v_game.task_category), random() limit 1;
+  v_long := v_category <> 'english' and v_game.grade in (0, 7, 8);
 
   v_back := 'task';
   delete from imposter_night_picks where game_code = v_game.code;
-  update imposter_players set current_task = null, task_answers = 0, sabotaged = false where game_code = v_game.code;
+  update imposter_players set current_task = null, task_answers = 0, sabotaged = false, shield_vote = null, has_shield = false where game_code = v_game.code;
 
   update imposter_games
      set phase = v_back,
@@ -887,7 +1027,7 @@ begin
          -- Level 2 of the pot gives the crew more time in every task round.
          -- Riddles and maths for 7th and 8th grade take longer to read and solve, so those rounds are longer too.
          task_ends_at = now() + case when pot_level >= 2 then interval '90 seconds' else interval '75 seconds' end
-           + case when v_category <> 'english' and v_game.grade in (0, 7, 8) then interval '30 seconds' else interval '0' end,
+           + case when v_long then interval '30 seconds' else interval '0' end,
          round_points = 0,
          sabotages = '{}',
          freeze_until = null,
@@ -911,11 +1051,13 @@ begin
     perform imposter_kill_internal(v_game.code, v_second, v_back);
   end if;
 
-  -- Two right answers for each player who is in, and one for each who is out (they help too), counted after the kill.
+  -- Two and a half right answers for each player who is in (two in the long rounds, where the tasks are harder),
+  -- and one for each who is out (they help too), counted after the kill.
   -- Impostors count like everybody else, so the goal says nothing about roles.
   update imposter_games
-     set round_goal = (select 2 * count(*) filter (where not eliminated) + count(*) filter (where eliminated)
-                         from imposter_players where game_code = v_game.code)
+     set round_goal = (
+           select floor(case when v_long then 2 else 2.5 end * count(*) filter (where not eliminated)) + count(*) filter (where eliminated)
+             from imposter_players where game_code = v_game.code)
    where code = v_game.code;
 end;
 $$;
@@ -954,6 +1096,8 @@ begin
          night_result = null,
          updated_at = now()
    where code = v_game.code;
+  -- Usually given when the vote closed. Again here if that player has gone out since, or if there was no result.
+  perform imposter_give_shield(v_game.code);
 end;
 $$;
 
@@ -1128,7 +1272,7 @@ begin
   update imposter_players
      set eliminated = false, is_impostor = false, current_task = null,
          eliminated_at = null, mission = null, card = null, missions_done = 0,
-         role_seen_at = null, out_rank = null, comeback_points = 0, comeback_used = false, sabotaged = false
+         role_seen_at = null, out_rank = null, comeback_points = 0, comeback_used = false, sabotaged = false, shield_vote = null, has_shield = false, guess_id = null
    where game_code = v_game.code;
   delete from imposter_ghost_picks where game_code = v_game.code;
   delete from imposter_duel_moves where game_code = v_game.code;
@@ -1305,7 +1449,7 @@ language sql
 immutable
 as $$
   select case
-    when p_eliminated then p_phase in ('ready', 'night', 'task', 'voting', 'result')
+    when p_eliminated then p_phase in ('ready', 'night', 'task', 'guess', 'voting', 'result')
     else p_phase = 'task'
   end;
 $$;
@@ -1455,6 +1599,7 @@ begin
       raise exception 'There is no shield to break.';
     end if;
     update imposter_games set shield_ready = false where code = v_game.code;
+    update imposter_players set has_shield = false where game_code = v_game.code;
   elsif v_me.card = 'steal' then
     select count(*) into v_players from imposter_players where game_code = v_game.code;
     update imposter_games set pot = greatest(0, pot - v_players) where code = v_game.code;
@@ -1715,7 +1860,9 @@ begin
     select coalesce(jsonb_agg(id order by joined_at, id), '[]'::jsonb) into v_mates
       from imposter_players where game_code = v_game.code and is_impostor and id <> v_me.id;
   end if;
-  return jsonb_build_object('role', case when v_me.is_impostor then 'impostor' else 'crew' end, 'mates', v_mates);
+  return jsonb_build_object('role', case when v_me.is_impostor then 'impostor' else 'crew' end, 'mates', v_mates,
+    -- Only told to the player who has it.
+    'shield', coalesce(v_game.phase in ('result', 'night') and v_game.shield_ready and v_me.has_shield, false));
 end;
 $$;
 
@@ -1735,7 +1882,7 @@ begin
   if not found then
     raise exception 'Game not found. Check the code.';
   end if;
-  if v_game.phase not in ('ready', 'night', 'voting', 'result') then
+  if v_game.phase not in ('ready', 'night', 'guess', 'voting', 'result') then
     raise exception 'You can not pick now.';
   end if;
   select * into v_me from imposter_players where game_code = v_game.code and secret = p_secret;
@@ -1862,7 +2009,7 @@ begin
       v_comeback := jsonb_build_object('points', v_my_row.comeback_points, 'goal', 20);
     end if;
     -- The table of the players who are out. Nobody else sees it.
-    if v_my_row.eliminated and v_game.phase in ('ready', 'night', 'task', 'voting', 'result', 'duel') then
+    if v_my_row.eliminated and v_game.phase in ('ready', 'night', 'task', 'guess', 'voting', 'result', 'duel') then
       select jsonb_build_object(
                'counts', coalesce((
                  select jsonb_object_agg(target_id::text, c) from (
@@ -1923,7 +2070,7 @@ begin
              -- Who has voted, never for whom.
              'voted', case when v_game.phase = 'voting' then exists (
                select 1 from imposter_votes v where v.game_code = imposter_players.game_code and v.round = v_game.round and v.voter_id = imposter_players.id
-             ) else null end
+             ) when v_game.phase = 'guess' then guess_id is not null else null end
            ) order by joined_at, id
          ), '[]'::jsonb)
     into v_players
@@ -1933,6 +2080,9 @@ begin
     from imposter_players where game_code = v_game.code and not eliminated;
   select count(*) into v_votes
     from imposter_votes where game_code = v_game.code and round = v_game.round;
+  if v_game.phase = 'guess' then
+    select count(*) into v_votes from imposter_players where game_code = v_game.code and not eliminated and guess_id is not null;
+  end if;
 
   return jsonb_build_object(
     'code', v_game.code,
@@ -1966,11 +2116,26 @@ begin
       'doubleVote', v_game.double_vote_ready
     ) end,
     -- The shield of this round: how far the crew has come, and if the shield is ready for tonight.
-    'shield', case when v_game.round_goal > 0 and v_game.phase in ('task', 'voting', 'result', 'night') then jsonb_build_object(
+    'shield', case when v_game.round_goal > 0 and v_game.phase in ('task', 'guess', 'voting', 'result', 'night') then jsonb_build_object(
       'points', least(v_game.round_points, v_game.round_goal),
       'goal', v_game.round_goal,
-      'ready', v_game.shield_ready
+      'ready', v_game.shield_ready,
+      -- That somebody has it, never who.
+      'given', v_game.shield_ready and exists (select 1 from imposter_players where game_code = v_game.code and has_shield)
     ) else null end,
+    -- Who thinks what is only sent when the guess round is done.
+    'guess', case when v_game.phase = 'guess' then jsonb_build_object(
+      'endsIn', greatest(0, ceil(extract(epoch from (v_game.guess_ends_at - now())))::integer),
+      'open', not imposter_guess_done(v_game.code),
+      'mine', (select guess_id from imposter_players where id = v_me),
+      'list', case when imposter_guess_done(v_game.code) then (
+        select coalesce(jsonb_agg(jsonb_build_object('voterId', id, 'targetId', guess_id) order by joined_at, id), '[]'::jsonb)
+          from imposter_players where game_code = v_game.code and not eliminated and guess_id is not null
+      ) else null end
+    ) else null end,
+    'shieldOpen', v_game.phase = 'voting' and v_game.shield_ready and exists (
+      select 1 from imposter_players where id = v_me and not eliminated and shield_vote is null
+    ),
     'detectiveIds', to_jsonb(v_game.detective_ids),
     'doubleRound', case when v_game.phase = 'voting' then v_game.double_round else null end,
     'votes', v_vote_list,
@@ -2144,6 +2309,10 @@ revoke all on function imposter_start_game(text, text) from public;
 revoke all on function imposter_start_vote(text, text) from public;
 revoke all on function imposter_cast_vote(text, text, uuid) from public;
 revoke all on function imposter_close_vote(text, text) from public;
+revoke all on function imposter_guess_done(text) from public, anon, authenticated;
+revoke all on function imposter_guess(text, text, uuid) from public;
+revoke all on function imposter_give_shield(text) from public, anon, authenticated;
+revoke all on function imposter_shield_vote(text, text, uuid) from public;
 revoke all on function imposter_remove_player(text, text, uuid) from public;
 revoke all on function imposter_revive_player(text, text, uuid) from public;
 revoke all on function imposter_end_game(text, text) from public;
@@ -2178,6 +2347,8 @@ grant execute on function imposter_start_game(text, text) to anon, authenticated
 grant execute on function imposter_start_vote(text, text) to anon, authenticated;
 grant execute on function imposter_cast_vote(text, text, uuid) to anon, authenticated;
 grant execute on function imposter_close_vote(text, text) to anon, authenticated;
+grant execute on function imposter_guess(text, text, uuid) to anon, authenticated;
+grant execute on function imposter_shield_vote(text, text, uuid) to anon, authenticated;
 grant execute on function imposter_remove_player(text, text, uuid) to anon, authenticated;
 grant execute on function imposter_revive_player(text, text, uuid) to anon, authenticated;
 grant execute on function imposter_end_game(text, text) to anon, authenticated;
@@ -2507,6 +2678,27 @@ insert into imposter_tasks (kind, prompt, options, answer, grade, category, grad
   ('choice', 'A father is 40 and his son is 10. In how many years is the father exactly twice as old as his son?', array['20', '10', '15', '30'], '20', 0, 'riddle', '{8}', 'En far er 40 år, og sønnen er 10. Om hvor mange år er faren nøyaktig dobbelt så gammel som sønnen?', array['20', '10', '15', '30'], '20'),
   ('choice', 'Five people run a race. Anna finishes before Bo. Carl finishes after Bo but before Dina. Eva is last. Who is third?', array['Carl', 'Bo', 'Dina', 'Anna'], 'Carl', 0, 'riddle', '{8}', 'Fem personer løper et løp. Anna kommer i mål før Bo. Carl kommer etter Bo, men før Dina. Eva er sist. Hvem er nummer tre?', array['Carl', 'Bo', 'Dina', 'Anna'], 'Carl'),
   ('choice', 'A lamp is off. You press the switch 37 times. What happens?', array['The lamp is on', 'The lamp is off', 'The lamp is half on', 'We cannot know'], 'The lamp is on', 0, 'riddle', '{8}', 'En lampe er av. Du trykker på bryteren 37 ganger. Hva skjer?', array['Lampa er på', 'Lampa er av', 'Lampa er halvt på', 'Vi kan ikke vite det'], 'Lampa er på'),
+  -- Trick questions: the obvious answer is wrong
+  ('choice', 'What do cows drink?', array['Water', 'Milk', 'Cola', 'Cocoa'], 'Water', 5, 'riddle', '{5,6}', 'Hva drikker kuer?', array['Vann', 'Melk', 'Brus', 'Kakao'], 'Vann'),
+  ('choice', 'What colour was the king’s white horse?', array['White', 'Black', 'Brown', 'Grey'], 'White', 5, 'riddle', '{5,6}', 'Hvilken farge hadde den hvite hesten til kongen?', array['Hvit', 'Svart', 'Brun', 'Grå'], 'Hvit'),
+  ('choice', 'A rooster lays an egg on top of a roof. Which way does the egg roll?', array['Roosters do not lay eggs', 'To the left', 'To the right', 'Both ways'], 'Roosters do not lay eggs', 5, 'riddle', '{5,6}', 'En hane legger et egg på toppen av et tak. Hvilken vei ruller egget?', array['Haner legger ikke egg', 'Til venstre', 'Til høyre', 'Begge veier'], 'Haner legger ikke egg'),
+  ('choice', 'Ten fish swim in a tank. Three of them drown. How many fish are left?', array['10, fish cannot drown', '7', '3', '13'], '10, fish cannot drown', 5, 'riddle', '{5,6}', 'Ti fisker svømmer i et akvarium. Tre av dem drukner. Hvor mange fisker er igjen?', array['10, fisker kan ikke drukne', '7', '3', '13'], '10, fisker kan ikke drukne'),
+  ('choice', 'What can you never eat for breakfast?', array['Dinner', 'An egg', 'A banana', 'Porridge'], 'Dinner', 5, 'riddle', '{5,6}', 'Hva kan du aldri spise til frokost?', array['Middag', 'Et egg', 'En banan', 'Grøt'], 'Middag'),
+  ('choice', 'Which word is always spelled wrong?', array['Wrong', 'Right', 'School', 'Always'], 'Wrong', 5, 'riddle', '{5,6}', 'Hvilket ord staves alltid feil?', array['Feil', 'Riktig', 'Skole', 'Alltid'], 'Feil'),
+  ('choice', 'What takes longer: one hour or 60 minutes?', array['They are the same', 'One hour', '60 minutes', 'It depends on the clock'], 'They are the same', 5, 'riddle', '{5,6}', 'Hva varer lengst: en time eller 60 minutter?', array['De er like lange', 'En time', '60 minutter', 'Det kommer an på klokka'], 'De er like lange'),
+  ('choice', 'Which hand is best for stirring hot cocoa?', array['None, use a spoon', 'The right hand', 'The left hand', 'Both hands'], 'None, use a spoon', 5, 'riddle', '{5,6}', 'Hvilken hånd er best å røre i varm kakao med?', array['Ingen, bruk en skje', 'Høyre hånd', 'Venstre hånd', 'Begge hendene'], 'Ingen, bruk en skje'),
+  ('choice', 'You are driving a bus. Five people get on and two get off. How old is the driver?', array['As old as you', '7 years', '52 years', '3 years'], 'As old as you', 5, 'riddle', '{5,6}', 'Du kjører en buss. Fem personer går på, og to går av. Hvor gammel er sjåføren?', array['Like gammel som deg', '7 år', '52 år', '3 år'], 'Like gammel som deg'),
+  ('choice', 'What do you put in a toaster?', array['Bread', 'Toast', 'Butter', 'Cheese'], 'Bread', 5, 'riddle', '{5,6}', 'Hva putter du i en brødrister?', array['Brød', 'Ristet brød', 'Smør', 'Ost'], 'Brød'),
+  ('choice', 'An electric train drives north. The wind blows south. Which way does the smoke go?', array['There is no smoke', 'North', 'South', 'Straight up'], 'There is no smoke', 7, 'riddle', '{7,8}', 'Et elektrisk tog kjører mot nord. Vinden blåser mot sør. Hvilken vei går røyken?', array['Det er ingen røyk', 'Mot nord', 'Mot sør', 'Rett opp'], 'Det er ingen røyk'),
+  ('choice', 'How much soil is there in a hole that is 2 metres deep and 1 metre wide?', array['None', '1 cubic metre', '2 cubic metres', '4 cubic metres'], 'None', 7, 'riddle', '{7,8}', 'Hvor mye jord er det i et hull som er 2 meter dypt og 1 meter bredt?', array['Ingenting', '1 kubikkmeter', '2 kubikkmeter', '4 kubikkmeter'], 'Ingenting'),
+  ('choice', 'Which mountain was the highest in the world before people discovered Mount Everest?', array['Mount Everest', 'K2', 'Mont Blanc', 'Kilimanjaro'], 'Mount Everest', 7, 'riddle', '{7,8}', 'Hvilket fjell var høyest i verden før noen oppdaget Mount Everest?', array['Mount Everest', 'K2', 'Mont Blanc', 'Kilimanjaro'], 'Mount Everest'),
+  ('choice', 'A flight takes 1 hour and 20 minutes. The flight back takes 80 minutes. Which flight is longer?', array['They take the same time', 'The first flight', 'The flight back', 'We cannot know'], 'They take the same time', 7, 'riddle', '{7,8}', 'En flytur tar 1 time og 20 minutter. Turen tilbake tar 80 minutter. Hvilken tur tar lengst tid?', array['De tar like lang tid', 'Turen dit', 'Turen tilbake', 'Vi kan ikke vite det'], 'De tar like lang tid'),
+  ('choice', 'You get three pills. You take one every half hour. How long is it from the first to the last?', array['1 hour', '1 hour and a half', '2 hours', '3 hours'], '1 hour', 7, 'riddle', '{7,8}', 'Du får tre piller. Du tar én hver halvtime. Hvor lang tid går det fra den første til den siste?', array['1 time', '1 time og en halv', '2 timer', '3 timer'], '1 time'),
+  ('choice', 'It takes 5 minutes to boil one egg. How long does it take to boil 4 eggs in the same pot?', array['5 minutes', '20 minutes', '10 minutes', '4 minutes'], '5 minutes', 7, 'riddle', '{7,8}', 'Det tar 5 minutter å koke ett egg. Hvor lang tid tar det å koke 4 egg i samme gryte?', array['5 minutter', '20 minutter', '10 minutter', '4 minutter'], '5 minutter'),
+  ('choice', 'Why do polar bears never eat penguins in the wild?', array['They live far away from each other', 'Penguins are too fast', 'Penguins taste bad', 'Polar bears only eat plants'], 'They live far away from each other', 7, 'riddle', '{7,8}', 'Hvorfor spiser isbjørner aldri pingviner i naturen?', array['De bor langt fra hverandre', 'Pingviner er for raske', 'Pingviner smaker vondt', 'Isbjørner spiser bare planter'], 'De bor langt fra hverandre'),
+  ('choice', 'What is right: “The yolk is white” or “The yolk are white”?', array['None, the yolk is yellow', 'The yolk is white', 'The yolk are white', 'Both are right'], 'None, the yolk is yellow', 7, 'riddle', '{7,8}', 'Hva er riktig: «Eggeplommen er hvit» eller «Eggeplomma er hvit»?', array['Ingen, den er gul', 'Eggeplommen er hvit', 'Eggeplomma er hvit', 'Begge er riktige'], 'Ingen, den er gul'),
+  ('choice', 'What is 30 divided by a half, plus 10?', array['70', '25', '40', '15'], '70', 7, 'riddle', '{7,8}', 'Hva er 30 delt på en halv, pluss 10?', array['70', '25', '40', '15'], '70'),
+  ('choice', 'We decide to call a dog’s tail a leg. How many legs does the dog really have?', array['4', '5', '1', '3'], '4', 7, 'riddle', '{7,8}', 'Vi bestemmer oss for å kalle halen til en hund for et bein. Hvor mange bein har hunden egentlig?', array['4', '5', '1', '3'], '4'),
   -- Maths. The answer is always a number that is zero or more, so a phone keypad can write it
   ('type', '7 × 8 = ?', '{}', '56', 5, 'math', '{5}', '7 × 8 = ?', null, '56'),
   ('type', '9 × 6 = ?', '{}', '54', 5, 'math', '{5}', '9 × 6 = ?', null, '54'),
