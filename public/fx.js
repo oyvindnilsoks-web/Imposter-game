@@ -297,10 +297,11 @@ window.ImposterFx = (() => {
     const shield = state.shield;
     if (!shield) return '';
     const box = (cls, name, title, side, rest) => `<div class="shield ${cls}">${icon(name)}<div class="shield-body"><div class="shield-head"><strong>${title}</strong><span>${side}</span></div>${rest}</div></div>`;
+    if (shield.given && state.phase === 'quest') return box('ready', 'shield-check', t('The shield is given out'), '', `<p>${t('One of you is safe tonight. It is a secret who.')}</p>`);
     if (shield.given) return box('ready', 'shield-check', t('The shield is given out'), '', `<p>${state.players.some((p) => p.id === state.meId && !p.eliminated) ? t('One of you is safe tonight. Hold the button to see if it is you.') : t('One of you is safe tonight. It is a secret who.')}</p>`);
     if (shield.ready) return box('ready', 'shield-check', t('Shield is ready'), '', `<p>${t('A vote decides who it protects tonight.')}</p>`);
     const values = { n: shield.points, total: shield.goal };
-    if (state.phase !== 'task') return box('none', 'shield', t('No shield tonight'), '', `<p>${t('The crew got {n} of {total} right answers.', values)}</p>`);
+    if (state.phase !== 'task') return box('none', 'shield', t('No shield tonight'), '', `<p>${shield.quest ? t('Nobody got the shield in this mission.') : t('The crew got {n} of {total} right answers.', values)}</p>`);
     const left = shield.goal - shield.points;
     return box('', 'shield', t('Shield'), t('{n} of {total}', values), `<div class="progress"><div style="width:${(shield.points / shield.goal) * 100}%"></div></div>
       <p>${left === 1 ? t('One more right answer charges it.') : t('{n} more right answers charge it.', { n: left })}</p>`);
@@ -363,7 +364,15 @@ window.ImposterFx = (() => {
         const tied = state.players.filter((player) => (result.runoffIds || []).includes(player.id) && !player.eliminated);
         suspense({ sound: () => sfx('drumroll') });
         then(() => sfx(gone ? 'out' : 'tie'));
-        if (gone) reveal({ avatars: [avatarHtml(gone)], title: gone.id === meId ? t('You are out!') : t('{name} is out!', { name: gone.name }), text: t('Got the most votes ({n})', { n: result.counts[gone.id] }) });
+        if (gone) {
+          reveal({ avatars: [avatarHtml(gone)], title: gone.id === meId ? t('You are out!') : t('{name} is out!', { name: gone.name }), text: t('Got the most votes ({n})', { n: result.counts[gone.id] }) });
+          if (result.role) {
+            const bad = result.role === 'impostor';
+            suspense({ title: t('{name} was …', { name: gone.name }), sound: () => sfx('drumroll') });
+            then(() => sfx(bad ? 'shield' : 'lose'));
+            reveal({ avatars: [icon(bad ? 'mask' : 'user')], title: bad ? t('An impostor!') : t('Crew!'), text: bad ? t('Well spotted.') : t('That was a mistake.') });
+          }
+        }
         else if (tied.length >= 2) reveal({ avatars: tied.map((player) => avatarHtml(player)), title: t('Tie!'), text: t('A runoff vote is next') });
         else reveal({ avatars: [icon('tie')], title: t('Tie'), text: t('Nobody was voted out') });
       });
@@ -373,8 +382,8 @@ window.ImposterFx = (() => {
     const level = pot ? pot.level : 0;
     const levels = [
       ['clue', 'search', () => { const name = nameOf((state.clueIds || [])[0]); return name ? t('Clue! {name} is crew.', { name }) : t('Clue unlocked'); }],
-      ['level', 'clock', () => t('Extra time! 15 more seconds in every task round.')],
-      ['level', 'detective', () => t('Detective! At least one impostor is among: {names}.', { names: list((state.detectiveIds || []).map(nameOf).filter(Boolean)) })],
+      ['level', 'clock', () => (state.mode === 'long' ? t('Extra time! One more minute for every mission.') : t('Extra time! 15 more seconds in every task round.'))],
+      ['level', 'detective', () => t(state.mode === 'long' ? 'Detective! Look closer at: {names}.' : 'Detective! At least one impostor is among: {names}.', { names: list((state.detectiveIds || []).map(nameOf).filter(Boolean)) })],
       ['level', 'heart', () => t('Revive ready. The next crew member who goes out comes back.')],
       ['level', 'vote', () => t('Vote reveal! Now you can see who voted for whom.')],
       ['level', 'scale', () => t('Double vote ready. Crew votes count twice in the next vote.')],
@@ -393,6 +402,17 @@ window.ImposterFx = (() => {
       if (shield && shield.ready) say(`shield-ready-${round}`, 'shield', 'shield-check', () => t('The shield is ready! Soon you vote on who gets it.'));
     }
 
+    // Oppdraget i langspillet
+    if (phase === 'quest' && state.quest.step === 'run') say(`quest-run-${state.roundNo}`, 'start', 'target', () => t('The mission starts now!'));
+    if (phase === 'quest' && state.quest.step === 'talk') {
+      once(key(`quest-talk-${state.roundNo}`), () => {
+        const { approved, points } = state.quest;
+        suspense({ title: t('The teacher has decided …'), sound: () => sfx('drumroll') });
+        then(() => sfx(approved ? 'shield' : 'tie'));
+        reveal({ avatars: [icon(approved ? 'check' : 'x')], title: approved ? t('The mission is approved!') : t('The mission is not approved'), text: approved ? t('{n} points to the team pot.', { n: points }) : t('No points this time.') });
+      });
+    }
+
     // Kortene til impostorene brukes om natten
     if (live && memory.pot && pot) {
       if (phase === 'night' && memory.phase === 'night' && memory.pot.shield && !pot.shield) { sfx('kill'); banner(t('The shield was broken!'), 'shield'); }
@@ -402,11 +422,12 @@ window.ImposterFx = (() => {
     memory.phase = phase;
 
     if (phase === 'night') say(`night-${night.no}`, 'night', 'moon', () => t('Night falls'));
-    if (['ready', 'task', 'result'].includes(phase) && nightResult && !nightResult.killedId) {
+    if (['ready', 'task', 'quest', 'result'].includes(phase) && nightResult && !nightResult.killedId) {
       if (nightResult.shielded) say(`shielded-${nightResult.night}`, 'shield', 'shield-check', () => t('The shield saved someone!'));
       else say(`morning-${nightResult.night}`, 'morning', 'sun', () => t('Morning. Nobody was killed.'));
     }
     if (phase === 'result' && shield && shield.given) say(`shield-given-${state.round}`, 'shield', 'shield-check', () => t('The shield is given out in secret.'));
+    if (phase === 'finale') say(`finale-${state.round}`, 'vote', 'trophy', () => t('The finale!'));
     if (phase === 'guess') say(`guess-${night ? night.no : state.roundNo}`, 'vote', 'eye', () => t('Guess round! Who do you suspect?'));
     if (phase === 'voting') {
       if (state.doubleRound) say(`double-${state.round}`, 'vote', 'scale', () => t('Double vote! Crew votes count twice.'));
@@ -458,5 +479,7 @@ window.ImposterFx = (() => {
     return [...groups.values()].sort((a, b) => b.voters.length - a.voters.length);
   }
 
-  return { guessGroups, reveal, suspense, then, winner, duelHtml, RPS_NAME, kill, banner, confetti, setupFullscreen, keepAwake, potHtml, shieldHtml, gameEffects, nightNote, roundNo, isPair, joinedText, SABOTAGE };
+  const clock = (left) => (left >= 3600 ? `${Math.floor(left / 3600)}:${String(Math.floor(left / 60) % 60).padStart(2, '0')}` : `${Math.floor(left / 60)}`) + `:${String(left % 60).padStart(2, '0')}`;
+
+  return { clock, guessGroups, reveal, suspense, then, winner, duelHtml, RPS_NAME, kill, banner, confetti, setupFullscreen, keepAwake, potHtml, shieldHtml, gameEffects, nightNote, roundNo, isPair, joinedText, SABOTAGE };
 })();

@@ -71,6 +71,7 @@
           <button type="button" class="btn secondary compact" id="wait-photo-btn" hidden></button>
           <div class="progress" id="wait-progress" hidden><div id="wait-progress-bar"></div></div>
         </div>
+        <div class="card" id="quest-card" hidden></div>
         <div id="wait-list-wrap" hidden>
           <div class="section-title"><h3>Players</h3><span id="wait-count"></span></div>
           <ul class="list grid" id="wait-list"></ul>
@@ -91,6 +92,7 @@
         <div class="mission-box" id="mission-box" hidden></div>
         <h2>Who do you pick tonight?</h2>
         <p class="lead" id="night-lead"></p>
+        <div class="segmented" id="night-kind" role="group" aria-label="What do you want to do?" hidden></div>
         <div class="night-status" id="night-status"></div>
         <ul class="list grid" id="night-list"></ul>
       </section>
@@ -149,6 +151,7 @@
         <div class="status card" id="result-status">
           <div class="avatar big" id="result-avatar"></div>
           <h2 id="result-title"></h2>
+          <div id="result-role"></div>
           <p id="result-text"></p>
         </div>
         <div class="section-title"><h3>Votes</h3><span id="result-round"></span></div>

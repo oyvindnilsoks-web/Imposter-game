@@ -167,7 +167,7 @@ window.ImposterStage = (() => {
       return { x: m.task.x0 + (col + 0.5) * m.task.cellW, y: m.task.y0 + (row + 0.42) * m.task.cellH };
     }
     if (phase === 'lobby') return { x: m.width * (0.08 + Math.random() * 0.84), y: m.cy - Math.random() * 10 };
-    if (phase === 'voting' || phase === 'guess') return { x, y: m.cy - (index % 2) * 8 - (member.voted ? 22 : 0) };
+    if (['voting', 'guess', 'finale'].includes(phase)) return { x, y: m.cy - (index % 2) * 8 - (member.voted ? 22 : 0) };
     if (phase === 'over') return { x, y: m.cy - (index % 3) * 6 };
     return { x, y: m.cy };
   }
@@ -288,7 +288,7 @@ window.ImposterStage = (() => {
     }
     member.answers = answers;
 
-    const voted = (phase === 'voting' || (phase === 'guess' && latest.state.guess.open)) && Boolean(player.voted) && !player.eliminated;
+    const voted = (phase === 'voting' || phase === 'finale' || (phase === 'guess' && latest.state.guess.open)) && Boolean(player.voted) && !player.eliminated;
     member.check.setVisible(voted).setPosition(size * 0.36, -size * 0.36).setDisplaySize(size * 0.36, size * 0.36);
     if (voted !== member.voted) {
       member.voted = voted;

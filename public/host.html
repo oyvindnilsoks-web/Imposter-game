@@ -40,6 +40,14 @@
         <h2>Ready to play?</h2>
         <p class="lead">You get a QR code. Students scan it to enter the lobby.</p>
         <div class="warn" id="setup-warn" hidden>The game is not connected to Supabase yet. Add the project URL and key to public/config.js.</div>
+        <fieldset class="team-pick" id="create-mode">
+          <legend>What kind of game?</legend>
+          <div class="segmented">
+            <label><input type="radio" name="mode" value="quick" checked><span><i data-icon="pencil"></i>Quick game</span></label>
+            <label><input type="radio" name="mode" value="long"><span><i data-icon="target"></i>Long game</span></label>
+          </div>
+          <p class="field-note" id="mode-note"></p>
+        </fieldset>
         <fieldset class="team-pick" id="create-pairs">
           <legend>How will the students play?</legend>
           <div class="segmented">
@@ -80,6 +88,13 @@
             <div class="notice" id="kill-note" hidden></div>
 
             <!-- Én hovedknapp om gangen -->
+            <div class="grade-pick" id="mode-pick" hidden>
+              <span id="mode-label">What kind of game?</span>
+              <div class="segmented" role="group" aria-labelledby="mode-label">
+                <button type="button" data-mode="quick">Quick game</button>
+                <button type="button" data-mode="long">Long game</button>
+              </div>
+            </div>
             <div class="grade-pick" id="pairs-pick" hidden>
               <span id="pairs-label">How will the students play?</span>
               <div class="segmented" role="group" aria-labelledby="pairs-label">
@@ -109,6 +124,7 @@
             <button class="btn" id="imp-btn" hidden>Pick impostors</button>
             <button class="btn" id="night-btn" hidden></button>
             <button class="btn" id="vote-btn" hidden></button>
+            <button class="btn secondary" id="finale-btn" hidden>Start the finale</button>
             <button class="btn" id="again-btn" hidden>New game, same players</button>
             <button class="btn secondary" id="duel-random-btn" hidden>Random move for anyone who has not chosen</button>
             <button class="btn secondary" id="new-btn" hidden>Create new game</button>
@@ -130,6 +146,28 @@
         </div>
         <div class="host-main">
           <button type="button" class="board-link" id="video-link" data-video><i data-icon="play"></i><span><b>Show the rules video</b><small>3 minutes, with sound and subtitles (in Norwegian)</small></span></button>
+          <!-- Langspillet: oppdraget i denne runden (quest-panel.js) -->
+          <div class="card" id="quest-box" hidden>
+            <form id="quest-plan" autocomplete="off" hidden>
+              <h2>Pick a mission</h2>
+              <p class="lead">Write your own, or find one in the list. You can change everything.</p>
+              <button type="button" class="btn secondary" id="quest-find"><i data-icon="search"></i>My missions and ideas</button>
+              <label for="quest-title">Name of the mission</label>
+              <input id="quest-title" maxlength="80" placeholder="For example, The paper tower">
+              <label for="quest-text">What should they do?</label>
+              <textarea id="quest-text" maxlength="800" rows="4"></textarea>
+              <label for="quest-done">What must they do to be approved?</label>
+              <textarea id="quest-done" maxlength="300" rows="2"></textarea>
+              <div class="q-line">
+                <label for="quest-minutes">Minutes</label>
+                <input id="quest-minutes" type="number" inputmode="numeric" min="1" max="180" step="1" required>
+                <button type="button" class="link-btn" id="quest-save">Save to my missions</button>
+              </div>
+              <button type="submit" class="btn" id="quest-start">Start the mission</button>
+              <button type="button" class="btn plain" id="quest-tasks">Tasks on the phones instead</button>
+            </form>
+            <div id="quest-live" hidden></div>
+          </div>
           <div class="section-title"><h2>Players</h2><button type="button" class="chip" id="roles-btn" aria-pressed="false" hidden></button><span id="list-count"></span></div>
           <ul class="list grid" id="players"></ul>
         </div>
@@ -178,6 +216,22 @@
       </div>
     </div>
   </div>
+  <!-- Lærerens egne oppdrag og inspirasjon -->
+  <div class="modal" id="quest-modal" role="dialog" aria-modal="true" aria-labelledby="quest-modal-title" hidden>
+    <div class="modal-card">
+      <h2 id="quest-modal-title">Find a mission</h2>
+      <div class="q-tabs" id="quest-tabs">
+        <button type="button" class="chip" data-tab="mine">My missions</button><button type="button" class="chip" data-tab="build">Build and work together</button><button type="button" class="chip" data-tab="english">Spoken English</button><button type="button" class="chip" data-tab="codes">Codes and maths</button><button type="button" class="chip" data-tab="move">Movement</button>
+      </div>
+      <ul class="list" id="quest-list"></ul>
+      <div class="q-files" id="quest-files">
+        <button type="button" class="link-btn" id="quest-export">Save to a file</button>
+        <button type="button" class="link-btn" id="quest-import">Open a file</button>
+        <input type="file" id="quest-file" accept=".json,application/json" hidden>
+      </div>
+      <div class="modal-actions"><button type="button" class="btn secondary" id="quest-close">Close</button></div>
+    </div>
+  </div>
   <div class="toast" id="toast" role="status" hidden></div>
 
   <script src="/config.js"></script>
@@ -189,6 +243,8 @@
   <script src="/fx.js"></script>
   <script src="/sound.js"></script>
   <script src="/video.js"></script>
+  <script src="/quests.js"></script>
+  <script src="/quest-panel.js"></script>
   <script src="/host.js"></script>
 </body>
 </html>

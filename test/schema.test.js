@@ -993,13 +993,13 @@ test('the crew earns a shield with five right answers for every two players', as
   await startNight(game);
   await host(game, 'imposter_close_night');
   let s = await state(game);
-  assert.deepEqual(s.shield, { points: 0, goal: 20, ready: false, given: false });
+  assert.deepEqual(s.shield, { points: 0, goal: 20, ready: false, quest: false, given: false });
   await db.query('update imposter_games set round_points = 19 where code = $1', [game.code]);
   await solve(game, 0);
   assert.equal((await state(game)).shield.ready, false, 'an impostor does not help');
   await solve(game, 5);
   s = await state(game);
-  assert.deepEqual(s.shield, { points: 20, goal: 20, ready: true, given: false });
+  assert.deepEqual(s.shield, { points: 20, goal: 20, ready: true, quest: false, given: false });
   assert.equal(s.pot.shield, true);
   await solve(game, 6);
   assert.equal((await state(game)).shield.points, 20, 'never shown above the goal');
@@ -2147,4 +2147,353 @@ test('the host picks one by one or in pairs', async () => {
   assert.equal((await state(game)).players.length, 4, 'those who have joined stay');
   await host(game, 'imposter_start_game');
   await assert.rejects(setPairs(false), /already started/);
+});
+
+// ---- Langspill: praktiske oppdrag, fristelse og finale. Alle gjør oppdraget sammen, forrædere mot lojale.
+const hostRpc = (game, fn, args = {}) => rpc(fn, { p_code: game.code, p_host_secret: game.hostSecret, ...args });
+const own = (game, player, fn, args = {}) => rpc(fn, { p_code: game.code, p_secret: game.players[player].secret, ...args });
+const startQuest = (game, extra = {}) =>
+  hostRpc(game, 'imposter_start_quest', { p_title: 'Tower', p_text: 'Build it', p_done: '60 cm', p_minutes: 10, ...extra });
+async function longNight(game) {
+  await hostRpc(game, 'imposter_start_night', { p_seconds: 60 });
+}
+async function longGame(playerCount, impostors = [0]) {
+  const game = await newGame(playerCount);
+  await hostRpc(game, 'imposter_set_mode', { p_mode: 'long' });
+  await host(game, 'imposter_start_game');
+  await setImpostors(game, impostors);
+  await longNight(game);
+  await host(game, 'imposter_close_night');
+  return game;
+}
+async function judged(game, approved, shield = null) {
+  await startQuest(game);
+  await hostRpc(game, 'imposter_quest_step', { p_step: 'judge' });
+  await hostRpc(game, 'imposter_finish_quest', { p_approved: approved, p_shield: shield === null ? null : game.players[shield].id });
+  return state(game);
+}
+// Alle som er inne, stemmer ut én spiller.
+async function voteOut(game, target) {
+  await host(game, 'imposter_start_vote');
+  const { players } = await state(game);
+  const active = players.filter((p) => !p.eliminated).map((p) => game.players.findIndex((x) => x.id === p.id));
+  for (const i of active) await own(game, i, 'imposter_cast_vote', { p_target: game.players[i === target ? active.find((x) => x !== target) : target].id });
+  return state(game);
+}
+
+test('the mode is picked in the lobby, and a quick game never gets a mission', async () => {
+  const game = await newGame(4);
+  assert.equal((await state(game)).mode, 'quick');
+  await assert.rejects(hostRpc(game, 'imposter_set_mode', { p_mode: 'other' }), /Invalid choice/);
+  await host(game, 'imposter_start_game');
+  await assert.rejects(hostRpc(game, 'imposter_set_mode', { p_mode: 'long' }), /already started/);
+  await setImpostors(game, [0]);
+  await longNight(game);
+  await assert.rejects(own(game, 0, 'imposter_night_pick', { p_target: game.players[1].id, p_tempt: true }), /tempt this player/);
+  await host(game, 'imposter_close_night');
+  const s = await state(game);
+  assert.equal(s.phase, 'task');
+  assert.equal(s.quest, null);
+  await assert.rejects(startQuest(game), /mission now/);
+  await assert.rejects(host(game, 'imposter_start_finale'), /finale now/);
+});
+
+test('both modes: everybody gets to know the role of the player who is voted out', async () => {
+  const game = await newGame(6);
+  await host(game, 'imposter_start_game');
+  await setImpostors(game, [0, 1]);
+  let s = await voteOut(game, 0);
+  assert.equal(s.result.role, 'impostor');
+  assert.equal(who(game, s, 0).role, 'impostor');
+  assert.equal(s.impostorIds, null);
+  for (const i of [1, 2, 3, 4, 5]) assert.equal(who(game, s, i).role, null, 'nothing about those who are still in');
+  s = await voteOut(game, 2);
+  assert.equal(s.result.role, 'crew');
+});
+
+test('long game: a whole round, and nothing moves on by itself', async () => {
+  const game = await longGame(6);
+  let s = await state(game);
+  assert.equal(s.phase, 'quest');
+  assert.equal(s.quest.step, 'plan');
+  assert.equal(s.shield, null);
+  await assert.rejects(startQuest(game, { p_title: '  ' }), /name/);
+  await assert.rejects(startQuest(game, { p_minutes: 0 }), /1 to 180/);
+  await assert.rejects(startQuest(game, { p_host_secret: secret() }), /Only the host/);
+
+  await startQuest(game);
+  await db.query("update imposter_games set quest = quest || jsonb_build_object('endsAt', now() - interval '3 hours') where code = $1", [game.code]);
+  s = await state(game, 1);
+  assert.equal(s.quest.step, 'run');
+  assert.equal(s.quest.endsIn, 0);
+  await hostRpc(game, 'imposter_quest_more_time', { p_minutes: 2 });
+  assert.ok((await state(game)).quest.endsIn > 110);
+  await assert.rejects(hostRpc(game, 'imposter_finish_quest', { p_approved: true }), /Invalid choice/);
+  await hostRpc(game, 'imposter_quest_step', { p_step: 'judge' });
+  await hostRpc(game, 'imposter_quest_step', { p_step: 'run' });
+  await hostRpc(game, 'imposter_quest_step', { p_step: 'judge' });
+  await assert.rejects(host(game, 'imposter_start_vote'), /vote now/);
+  await assert.rejects(hostRpc(game, 'imposter_finish_quest', { p_approved: null }), /Approve or reject/);
+  await assert.rejects(hostRpc(game, 'imposter_finish_quest', { p_approved: false, p_shield: game.players[1].id }), /Invalid choice/);
+  await hostRpc(game, 'imposter_finish_quest', { p_approved: true });
+  s = await state(game);
+  assert.equal(s.quest.step, 'talk');
+  assert.equal(s.quest.approved, true);
+  assert.equal(s.pot.points, 12, 'two points for each player who is in, impostors too');
+  assert.equal(s.shield.ready, false, 'the teacher gave nobody the shield');
+  await host(game, 'imposter_start_vote');
+  assert.equal((await state(game)).phase, 'voting');
+});
+
+test('long game: a mission that is not approved gives nothing', async () => {
+  const s = await judged(await longGame(6), false);
+  assert.equal(s.pot.points, 0);
+  assert.equal(s.shield.ready, false);
+  assert.equal(s.shield.points, 0);
+});
+
+test('long game: the teacher gives the shield, only that player knows it, and it stops a kill', async () => {
+  const game = await longGame(7);
+  let s = await judged(game, true, 3);
+  assert.equal(s.shield.given, true);
+  assert.equal(s.message, null);
+  assert.equal((await state(game, 3)).message.shield, true);
+  assert.equal((await state(game, 2)).message.shield, false);
+  assert.equal(JSON.stringify(await state(game, null, true)).includes('has_shield'), false);
+  s = await voteOut(game, 5);
+  assert.equal(s.phase, 'result');
+  assert.equal((await own(game, 3, 'imposter_see_role')).shield, true);
+  await longNight(game);
+  await own(game, 0, 'imposter_night_pick', { p_target: game.players[3].id });
+  assert.equal((await state(game)).phase, 'night', 'a long game night never ends early, so its length tells nothing');
+  await host(game, 'imposter_close_night');
+  s = await state(game);
+  assert.equal(s.nightResult.killedId, null);
+  assert.equal(s.nightResult.shielded, true);
+});
+
+test('long game: the class does not vote on the shield, and it is lost if that player is voted out', async () => {
+  const game = await longGame(7);
+  await judged(game, true, 3);
+  await host(game, 'imposter_start_vote');
+  assert.equal((await state(game, 1)).shieldOpen, false);
+  await assert.rejects(own(game, 1, 'imposter_shield_vote', { p_target: game.players[2].id }), /no open vote/);
+  for (let i = 0; i < 7; i++) await own(game, i, 'imposter_cast_vote', { p_target: game.players[i === 3 ? 1 : 3].id });
+  const s = await state(game);
+  assert.equal(s.result.eliminatedId, game.players[3].id);
+  assert.equal(s.shield.ready, false);
+  assert.equal(s.shield.given, false);
+});
+
+test('long game: nobody is told that the last impostor is gone, and the game goes on', async () => {
+  const game = await longGame(6);
+  let s = await voteOut(game, 0);
+  assert.equal(s.phase, 'result');
+  assert.equal(s.winner, null);
+  await longNight(game);
+  assert.equal((await state(game)).phase, 'night');
+  await db.query("update imposter_games set night_ends_at = now() - interval '1 second' where code = $1", [game.code]);
+  s = await state(game);
+  assert.equal(s.phase, 'quest');
+  assert.equal(s.nightResult.killedId, null);
+});
+
+test('long game: two players left ends it without a duel', async () => {
+  const game = await longGame(3);
+  assert.equal((await voteOut(game, 1)).winner, 'impostors');
+  const crew = await longGame(3);
+  assert.equal((await voteOut(crew, 0)).winner, 'crew');
+});
+
+async function temptGame(playerCount = 9) {
+  const game = await longGame(playerCount, [0, 1]);
+  await voteOut(game, 0);
+  await longNight(game);
+  return game;
+}
+
+test('long game: the impostors can tempt a crew member after one of them is voted out', async () => {
+  const early = await longGame(9, [0, 1]);
+  await voteOut(early, 5);
+  await longNight(early);
+  assert.equal((await state(early, 0)).canTempt, false);
+  await assert.rejects(own(early, 0, 'imposter_night_pick', { p_target: early.players[3].id, p_tempt: true }), /tempt this player/);
+
+  const game = await temptGame();
+  assert.equal((await state(game, 1)).canTempt, true);
+  assert.equal((await state(game, 2)).canTempt, null, 'the crew does not know');
+  await own(game, 1, 'imposter_night_pick', { p_target: game.players[4].id, p_tempt: true });
+  await host(game, 'imposter_close_night');
+  let s = await state(game);
+  assert.equal(s.phase, 'quest');
+  assert.equal(s.nightResult.killedId, null);
+  assert.equal(JSON.stringify(s).includes('asked'), false);
+  assert.equal((await state(game, 4)).message.tempt, 'asked');
+  assert.equal((await state(game, 3)).message.tempt, null);
+  await assert.rejects(own(game, 3, 'imposter_tempt_answer', { p_yes: true }), /cannot do that/);
+  await own(game, 4, 'imposter_tempt_answer', { p_yes: true });
+  await assert.rejects(own(game, 4, 'imposter_tempt_answer', { p_yes: false }), /cannot do that/);
+  s = await state(game, 4);
+  assert.equal(s.myRole, 'impostor');
+  assert.deepEqual(JSON.parse(JSON.stringify((await state(game, null, true)).impostorIds)), [game.players[0].id, game.players[1].id, game.players[4].id]);
+  await host(game, 'imposter_start_vote');
+  await host(game, 'imposter_close_vote');
+  await longNight(game);
+  assert.equal((await state(game, 1)).canTempt, false, 'the empty place is taken');
+  assert.ok((await state(game, 1)).mates.includes(game.players[4].id));
+});
+
+test('long game: a crew member can say no, or not answer, and stays crew', async () => {
+  const no = await temptGame();
+  await own(no, 1, 'imposter_night_pick', { p_target: no.players[4].id, p_tempt: true });
+  await host(no, 'imposter_close_night');
+  await own(no, 4, 'imposter_tempt_answer', { p_yes: false });
+  assert.equal((await state(no, 4)).myRole, 'crew');
+  const silent = await temptGame();
+  await own(silent, 1, 'imposter_night_pick', { p_target: silent.players[4].id, p_tempt: true });
+  await host(silent, 'imposter_close_night');
+  await host(silent, 'imposter_start_vote');
+  await assert.rejects(own(silent, 4, 'imposter_tempt_answer', { p_yes: true }), /cannot do that/);
+  await host(silent, 'imposter_close_vote');
+  await longNight(silent);
+  assert.equal((await state(silent, 1)).canTempt, true, 'they can try again');
+});
+
+test('long game: no temptation of a player the board shows as crew, or when it would end the game', async () => {
+  const game = await temptGame();
+  await db.query('update imposter_games set clue_ids = array[$2]::uuid[] where code = $1', [game.code, game.players[4].id]);
+  await assert.rejects(own(game, 1, 'imposter_night_pick', { p_target: game.players[4].id, p_tempt: true }), /tempt this player/);
+  const small = await temptGame(5);
+  assert.equal((await state(small, 1)).canTempt, false);
+});
+
+test('long game: impostors must agree on both the player and what to do', async () => {
+  const game = await longGame(12, [0, 1, 2]);
+  await voteOut(game, 0);
+  await longNight(game);
+  await own(game, 1, 'imposter_night_pick', { p_target: game.players[5].id, p_tempt: true });
+  await own(game, 2, 'imposter_night_pick', { p_target: game.players[5].id });
+  let s = await state(game, 1);
+  assert.equal(s.phase, 'night');
+  assert.deepEqual(s.nightTempts, [game.players[1].id]);
+  assert.equal((await state(game, 6)).nightTempts, null);
+  await own(game, 2, 'imposter_night_pick', { p_target: game.players[5].id, p_tempt: true });
+  await host(game, 'imposter_close_night');
+  s = await state(game);
+  assert.equal(s.phase, 'quest');
+  assert.equal(who(game, s, 5).eliminated, false);
+});
+
+test('long game: a player can be removed in every step', async () => {
+  for (const step of ['plan', 'run', 'judge', 'talk', 'finale']) {
+    const game = await longGame(6);
+    if (step !== 'plan' && step !== 'finale') await startQuest(game);
+    if (['judge', 'talk'].includes(step)) await hostRpc(game, 'imposter_quest_step', { p_step: 'judge' });
+    if (step === 'talk') await hostRpc(game, 'imposter_finish_quest', { p_approved: true, p_shield: game.players[5].id });
+    if (step === 'finale') {
+      await host(game, 'imposter_start_finale');
+      for (const i of [0, 1, 2, 3, 4]) await own(game, i, 'imposter_finale_vote', { p_end: false });
+    }
+    await hostRpc(game, 'imposter_remove_player', { p_player: game.players[5].id });
+    const s = await state(game);
+    assert.equal(s.phase, step === 'finale' ? 'voting' : 'quest');
+    if (step === 'talk') assert.equal(s.shield.ready, false, 'the shield goes with the player');
+  }
+});
+
+test('long game: players who are out can help, but give no points, and need 40 answers to come back', async () => {
+  const game = await longGame(6);
+  await db.query('update imposter_players set eliminated = true, out_rank = 1 where id = $1', [game.players[5].id]);
+  assert.equal((await state(game, 5)).comeback.goal, 40);
+  assert.equal((await state(game, 5)).canTask, true);
+  assert.equal((await state(game, 1)).canTask, false);
+  assert.equal((await judged(game, true)).pot.points, 10);
+});
+
+test('long game: phone tasks instead of a mission, and the vote can start without a mission', async () => {
+  const game = await longGame(6);
+  await host(game, 'imposter_quest_to_tasks');
+  const s = await state(game);
+  assert.equal(s.phase, 'task');
+  assert.ok(s.task.endsIn > 60);
+  assert.ok(s.shield.goal > 0);
+  const other = await longGame(6);
+  await host(other, 'imposter_start_vote');
+  assert.equal((await state(other)).phase, 'voting');
+});
+
+test('long game: the fourth round has a guess round after the mission', async () => {
+  const game = await longGame(6);
+  await db.query('update imposter_games set night_no = 4 where code = $1', [game.code]);
+  await judged(game, true);
+  await host(game, 'imposter_start_vote');
+  assert.equal((await state(game)).phase, 'guess');
+});
+
+test('the finale: everybody must agree to end the game, and one impostor is enough to win', async () => {
+  const game = await longGame(6);
+  await host(game, 'imposter_start_finale');
+  await assert.rejects(host(game, 'imposter_start_night'), /night now/);
+  for (const i of [0, 1, 2, 3, 4]) await own(game, i, 'imposter_finale_vote', { p_end: true });
+  let s = await state(game, 1);
+  assert.equal(s.voteCount, 5);
+  assert.equal(s.myEndVote, true);
+  assert.deepEqual(s.finale, {}, 'no counts before everybody has answered');
+  await assert.rejects(own(game, 1, 'imposter_finale_vote', { p_end: false }), /already voted/);
+  await own(game, 5, 'imposter_finale_vote', { p_end: false });
+  s = await state(game);
+  assert.equal(s.phase, 'voting', 'one wants to go on, so there is a new vote');
+  assert.deepEqual(s.finale, { end: 5, again: 1 });
+  for (const i of [0, 1, 2, 3, 4, 5]) await own(game, i, 'imposter_cast_vote', { p_target: game.players[i === 5 ? 1 : 5].id });
+  assert.equal((await state(game)).result.role, 'crew');
+  await assert.rejects(host(game, 'imposter_start_night'), /night now/);
+  await host(game, 'imposter_start_finale');
+  for (const i of [0, 1, 2, 3, 4]) await own(game, i, 'imposter_finale_vote', { p_end: true });
+  s = await state(game);
+  assert.equal(s.phase, 'over');
+  assert.equal(s.winner, 'impostors');
+  assert.equal(s.impostorIds.length, 1);
+  await host(game, 'imposter_new_round');
+  s = await state(game);
+  assert.equal(s.mode, 'long', 'the next game is also a long game');
+  assert.equal(s.finale, null);
+});
+
+test('the finale: the crew wins when all the impostors are out', async () => {
+  const game = await longGame(6);
+  await voteOut(game, 0);
+  await host(game, 'imposter_start_finale');
+  await own(game, 1, 'imposter_finale_vote', { p_end: true });
+  await host(game, 'imposter_close_finale');
+  assert.equal((await state(game)).winner, 'crew', 'those who do not answer do not count');
+});
+
+test('nothing before the result tells the class or the board how the teacher judged', async () => {
+  const game = await longGame(6, [0, 1]);
+  await startQuest(game);
+  await hostRpc(game, 'imposter_quest_step', { p_step: 'judge' });
+  for (const s of [await state(game), await state(game, 2)]) {
+    assert.deepEqual(Object.keys(s.quest).sort(), ['done', 'endsIn', 'step', 'text', 'title']);
+    assert.equal(s.impostorIds, null);
+  }
+});
+
+test('a new device can take over a player only when the host has opened for it', async () => {
+  const game = await longGame(5, [2]);
+  const next = secret();
+  const join = (name) => rpc('imposter_join_game', { p_code: game.code, p_name: name, p_secret: next });
+  await assert.rejects(join('Player 2'), /already started/);
+  await hostRpc(game, 'imposter_allow_rejoin', { p_player: game.players[2].id });
+  assert.equal(who(game, await state(game), 2).rejoin, null, 'only the host sees it');
+  assert.equal(who(game, await state(game, null, true), 2).rejoin, true);
+  await assert.rejects(join('Player 3'), /already started/);
+  assert.equal((await join(' player 2 ')).playerId, game.players[2].id);
+  const s = await rpc('imposter_get_state', { p_code: game.code, p_secret: next });
+  assert.equal(s.meId, game.players[2].id);
+  assert.equal(s.myRole, 'impostor');
+  assert.equal((await state(game, 2)).meId, null, 'the old device is out');
+  await assert.rejects(rpc('imposter_join_game', { p_code: game.code, p_name: 'Player 2', p_secret: secret() }), /already started/);
+  await hostRpc(game, 'imposter_allow_rejoin', { p_player: game.players[1].id });
+  await db.query("update imposter_players set rejoin_until = now() - interval '1 second' where id = $1", [game.players[1].id]);
+  await assert.rejects(rpc('imposter_join_game', { p_code: game.code, p_name: 'Player 1', p_secret: secret() }), /already started/);
 });

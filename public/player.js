@@ -11,6 +11,7 @@
   let state = null; // tilstanden fra databasen
   let photos = {}; // spillerens id -> bilde, delt live og aldri lagret
   let selected = null;
+  let questEnd = 0; // når tiden til oppdraget er ute. Da skjer ingenting av seg selv.
   let taskEnd = 0; // når oppgaverunden eller avstemmingen slutter, på denne enhetens klokke
   let taskAutoDone = false; // oppgaveskjermen er åpnet av seg selv i denne runden
   let nightEnd = 0; // når natten slutter, målt på denne enhetens klokke
@@ -140,7 +141,7 @@
     if (player.eliminated) classes.push('out');
     if (isImpostor(player)) classes.push('imp');
     if (!player.connected && state.phase === 'lobby') classes.push('offline');
-    const pill = extra.pill || (isImpostor(player) ? `<span class="pill imp">${icon('mask')}${t('Impostor')}</span>` : isClue(player) ? cluePill : isDetective(player) ? susPill : '');
+    const pill = extra.pill || (isImpostor(player) ? `<span class="pill imp">${icon('mask')}${t('Impostor')}</span>` : player.eliminated && player.role ? `<span class="pill ${player.role === 'impostor' ? 'imp' : 'soft'}">${player.role === 'impostor' ? t('Impostor') : t('Crew')}</span>` : isClue(player) ? cluePill : isDetective(player) ? susPill : '');
     return `<li class="${classes.join(' ')}" style="--i:${index}">
       ${extra.bar ? `<div class="bar" style="width:${extra.bar}%"></div>` : ''}
       <div class="avatar">${avatarHtml(player)}</div>
@@ -247,7 +248,10 @@
       $('result-avatar').innerHTML = avatarHtml(out);
       $('result-title').textContent = me ? t('You are out!') : t('{name} is out!', { name: out.name });
       $('result-text').textContent = me ? t('You got the most votes and are out of the game.') : t('Most votes. Waiting for the next round.');
+      const bad = result.role === 'impostor';
+      $('result-role').innerHTML = result.role ? `<span class="role-tag ${bad ? 'imp' : 'ok'}">${icon(bad ? 'mask' : 'user')}${bad ? t('Was an impostor') : t('Was crew')}</span>` : '';
     } else {
+      $('result-role').innerHTML = '';
       $('result-avatar').innerHTML = icon('tie');
       $('result-title').textContent = tied.length ? t('Tie!') : t('Tie');
       $('result-text').textContent = tied.length
@@ -309,6 +313,14 @@
     }
   }
 
+  // To valg over lista om natten i langspillet. Lojale har også to, så skjermene ligner på avstand.
+  let temptOn = false;
+  function drawNightKind(names, second, locked) {
+    const box = $('night-kind');
+    box.hidden = state.mode !== 'long';
+    box.innerHTML = names.map((name, i) => `<button type="button" data-kind="${i}" class="${Boolean(i) === second ? 'on' : ''}" aria-pressed="${Boolean(i) === second}" ${i && locked ? 'disabled' : ''}>${name}</button>`).join('');
+  }
+
   function renderNight(self) {
     show('night');
     const mates = new Set(state.mates || []);
@@ -322,7 +334,14 @@
       if (!pickers.has(target)) pickers.set(target, []);
       pickers.get(target).push(impostor);
     }
-    const votesFor = (player) => (pickers.get(player.id) || []).length;
+    // I langspillet kan forræderne også friste en lojal. Da må de være enige om både hvem og hva.
+    const tempts = new Set(state.nightTempts || []);
+    const kindVotes = (player, tempt) => (pickers.get(player.id) || []).filter((id) => tempts.has(id) === tempt).length;
+    const votesFor = (player) => Math.max(kindVotes(player, false), kindVotes(player, true));
+    const picked = Boolean(picks[self.id]);
+    if (!state.canTempt) temptOn = false;
+    else if (picked) temptOn = tempts.has(self.id);
+    drawNightKind([t('Kill'), t('Tempt')], temptOn, !state.canTempt);
     const order = new Map(targets.map((player, index) => [player.id, index]));
     const sorted = [...targets].sort((a, b) => votesFor(b) - votesFor(a) || order.get(a.id) - order.get(b.id));
 
@@ -333,24 +352,25 @@
     const leader = top > 0 ? sorted[0] : null;
     const status = $('night-status');
     status.className = `night-status${top >= need ? ' agreed' : ''}`;
-    if (top >= need) status.textContent = t('{name} has {top} of {total} votes. The night ends when everyone has chosen.', { name: leader.name, top, total: alive });
+    if (top >= need) status.textContent = t(state.mode === 'long' ? '{name} has {top} of {total} votes. You agree. You can still change your mind.' : '{name} has {top} of {total} votes. The night ends when everyone has chosen.', { name: leader.name, top, total: alive });
     else if (top > 0) status.textContent = t('No majority yet. {need} of {total} must pick the same player. {name} has {top}.', { need, total: alive, name: leader.name, top });
     else status.textContent = t('Tap a player to suggest who to kill.');
 
     renderMission();
-    $('night-lead').textContent = t('Tap a player. If most of you pick the same one, that player is out. If you do not agree, nobody is killed.');
+    $('night-lead').textContent = temptOn ? t('Tap a player. If most of you agree, that player is asked in secret to join you. Then nobody is killed tonight.')
+      : t('Tap a player. If most of you pick the same one, that player is out. If you do not agree, nobody is killed.');
 
     $('night-list').innerHTML = sorted.map((player, index) => {
       const who = (pickers.get(player.id) || []).map((id) => (id === self.id ? { you: true } : byId.get(id))).filter(Boolean);
       const count = who.length;
       const chips = who.map((voter) => (voter.you
         ? `<span class="voter you">${t('You')}</span>`
-        : `<span class="voter"><span class="avatar">${avatarHtml(voter)}</span>${esc(voter.name)}</span>`)).join('');
+        : `<span class="voter"><span class="avatar">${avatarHtml(voter)}</span>${esc(voter.name)}${tempts.has(voter.id) ? ` · ${t('Tempt')}` : ''}</span>`)).join('');
       const classes = ['row', 'choice'];
       if (isFresh('night', player.id)) classes.push('fresh');
       if (picks[self.id] === player.id) classes.push('selected');
       if (count) classes.push('voted');
-      if (count >= need) classes.push('majority');
+      if (votesFor(player) >= need) classes.push('majority');
       return `<li><button class="${classes.join(' ')}" style="--i:${index}" data-id="${esc(player.id)}">
         <div class="avatar">${avatarHtml(player)}</div>
         <div class="name">${esc(player.name)}${count ? `<small class="voters">${chips}</small>` : ''}</div>
@@ -365,12 +385,15 @@
   // Valget til crew er bare et notat til deg selv. Det sendes aldri, og påvirker ingenting.
   function renderNightCrew(self) {
     show('night');
-    $('night-lead').textContent = t('Tap a player you suspect. Only you can see your pick.');
+    drawNightKind([t('I suspect'), t('I trust')], temptOn, false);
+    $('night-lead').textContent = temptOn ? t('Tap a player you trust. Only you can see your pick.') : t('Tap a player you suspect. Only you can see your pick.');
     const status = $('night-status');
     status.className = 'night-status';
     status.textContent = t('This is only for you. Nobody else sees who you pick.');
     $('mission-box').hidden = false;
-    $('mission-box').innerHTML = missionHtml({
+    $('mission-box').innerHTML = missionHtml(state.mode === 'long' ? {
+      title: t('Next: a mission'), text: t('The whole class works together.'), note: t('The teacher decides if it is approved.'),
+    } : {
       title: t('Next: the task round'), text: t('Tasks open when the night is over.'), note: t('Right answers charge the shield.'),
     });
     const others = state.players.filter((player) => !player.eliminated && player.id !== self.id);
@@ -399,6 +422,13 @@
   function tickPhase() {
     tickFreeze();
     const el = $('phase-timer');
+    if (state && state.phase === 'quest' && state.quest.step === 'run') {
+      const rest = Math.max(0, Math.ceil((questEnd - Date.now()) / 1000));
+      el.hidden = false;
+      el.textContent = fx.clock(rest);
+      el.classList.toggle('low', rest <= 10);
+      return;
+    }
     const live = state && (state.phase === 'task' || (state.phase === 'guess' && state.guess.open) || (state.phase === 'voting' && state.voteEndsIn != null)) && taskEnd;
     el.hidden = !live;
     if (!live) return;
@@ -452,18 +482,19 @@
     pendingSeen = [];
 
     const phase = state.phase;
+    $('quest-card').hidden = true;
     if (phase !== 'duel') duelRounds = -1;
     const killedSelf = self.eliminated && (state.killedIds || []).includes(self.id);
 
     // Hvem som er drept før denne avstemmingen
     const killed = state.players.filter((player) => (state.killedIds || []).includes(player.id));
-    const note = ['ready', 'voting', 'result'].includes(phase) ? fx.nightNote(state, killed) : '';
+    const note = ['ready', 'quest', 'voting', 'result'].includes(phase) ? fx.nightNote(state, killed) : '';
     $('kill-note').hidden = !note;
     $('kill-note').textContent = note;
     $('kill-note').classList.toggle('calm', !killed.length);
     fx.gameEffects({ state, killed, memory, live: effectsReady, once, avatarHtml, meId: self.id });
     // De som er ute får en lenke til Glosemester, mens spillet pågår
-    $('out-note').hidden = !(self.eliminated && ['ready', 'night', 'task', 'guess', 'voting', 'result', 'duel'].includes(phase));
+    $('out-note').hidden = !(self.eliminated && ['ready', 'night', 'task', 'quest', 'guess', 'voting', 'finale', 'result', 'duel'].includes(phase));
 
     // Rollen vises bare når den er delt ut, fram til første natt, så ingen kan vise den til andre underveis.
     // Etterpå viser knappen bare om du har skjoldet. I oppgaverunden åpner den det hemmelige arket, likt for alle.
@@ -472,10 +503,12 @@
     $('role-bar').hidden = !mode;
     document.body.classList.toggle('has-peek', Boolean(mode));
     $('role-peek').innerHTML = secretMode ? `${icon('lock')}${t('Secret')}`
+      : mode === 'message' ? `${icon('lock')}${t('Secret message')}`
       : mode === 'shield' ? `${icon('shield')}${t('Hold to see if you have the shield')}` : `${icon('eye')}${t('Hold to see your role')}`;
     if (mode !== holdMode) hideRole();
     holdMode = mode;
-    if (!secretMode) closeSecret();
+    if (!secretMode && mode !== 'message') closeSecret();
+    else if (mode === 'message' && $('secret').open && !messageBusy) drawMessage();
     if (mode === 'role') once(`roles-${state.code}`, () => fx.banner(t('Roles are ready. Hold the button to see yours.'), 'eye'));
 
     const game = t('Game {code}', { code: state.code });
@@ -516,6 +549,10 @@
         title: self.eliminated ? outTitle : t('Task time'),
         text: self.eliminated ? t('You can watch while the others work.') : t('Open the task and solve it.'),
       });
+    } else if (phase === 'quest') {
+      renderQuest(self, step, outOfGame);
+    } else if (phase === 'finale') {
+      renderFinale(self, step, outOfGame);
     } else if (phase === 'guess') {
       setHero('', step(3), t('Guess round'), self.eliminated ? outOfGame : t('Who do you think is the impostor?'));
       if (!state.guess.open) showWait({ avatar: icon('eye'), title: t('Look at the board'), text: t('Who thinks what? Talk about it before you vote.') });
@@ -562,7 +599,7 @@
       showWait({ avatar: icon('party'), title: t('Thanks for playing!'), text: t('Your teacher has ended the game.') });
     }
     // Det felles potten og oppgavene
-    const showPot = Boolean(state.pot) && ['ready', 'night', 'task', 'guess', 'voting', 'result'].includes(phase);
+    const showPot = Boolean(state.pot) && ['ready', 'night', 'task', 'quest', 'finale', 'guess', 'voting', 'result'].includes(phase);
     // I oppgaverunden åpnes oppgaven av seg selv for crew som er inne.
     if (phase !== 'task') taskAutoDone = false;
     else if (!taskAutoDone && state.canTask && !self.eliminated && !taskOpen && !hangmanOpen && !arcadeOpen) {
@@ -590,6 +627,49 @@
     for (const key of pendingSeen) seen.add(key);
     pendingSeen = [];
   }
+
+  // Langspillet: oppdraget. Alle ser det samme, så mobilen røper aldri hvem som er forræder.
+  function renderQuest(self, step, outOfGame) {
+    const { quest } = state;
+    const talk = quest.step === 'talk';
+    setHero('', step(talk ? 3 : 2), talk ? t('Round table') : t('Mission'), self.eliminated ? outOfGame : { plan: t('A mission is coming'), run: t('Work together'), judge: t('The teacher is judging'), talk: t('Talk together') }[quest.step]);
+    if (quest.step === 'plan') return showWait({ avatar: icon('target'), title: t('A mission is coming'), text: self.eliminated ? t('You are out, but you can help the class.') : t('Open your secret message at the bottom. Do not say what it says.') });
+    if (talk) {
+      return showWait({
+        avatar: icon(quest.approved ? 'check' : 'x'),
+        title: quest.approved ? t('The mission is approved!') : t('The mission is not approved'),
+        text: `${t('Who helped? Who made it harder? Talk before you vote.')}${self.eliminated ? '' : ` ${t('Check your secret message again.')}`}`,
+      });
+    }
+    showWait({ avatar: icon(quest.step === 'run' ? 'target' : 'eye'), title: quest.title, text: self.eliminated ? t('You are out, but you can help the class.') : quest.step === 'run' ? '' : t('Wait for the result on the board.') });
+    $('quest-card').hidden = !(quest.text || quest.done);
+    $('quest-card').innerHTML = `${quest.text ? `<p class="q-text">${esc(quest.text)}</p>` : ''}${quest.done ? `<p class="q-done"><b>${t('To be approved:')}</b> ${esc(quest.done)}</p>` : ''}`;
+  }
+
+  // Finalen: alle som er igjen, velger det samme eller ikke. Skjermen er lik for alle.
+  function renderFinale(self, step, outOfGame) {
+    const answered = state.myEndVote !== null && state.myEndVote !== undefined;
+    setHero('', step(4), t('The finale'), self.eliminated ? outOfGame : t('Are all the impostors out?'));
+    if (self.eliminated || answered) {
+      return showWait({ avatar: icon(answered ? 'check' : 'trophy'), title: answered ? t('Your choice is in') : t('The finale'), text: t('{n} of {total} have answered.', { n: state.voteCount, total: state.activeCount }), progress: pct() });
+    }
+    showWait({ avatar: icon('trophy'), title: t('End the game now?'), text: t('Everyone must want to end it. If one impostor is still here, the impostors win.') });
+    $('quest-card').hidden = false;
+    $('quest-card').innerHTML = `<button type="button" class="btn" data-end="yes">${t('End the game')}</button>
+      <button type="button" class="btn secondary" data-end="no">${t('Vote one more out')}</button>`;
+  }
+  $('quest-card').addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-end]');
+    if (!button || button.disabled) return;
+    for (const other of $('quest-card').querySelectorAll('button')) other.disabled = true;
+    try {
+      await api.rpc('imposter_finale_vote', { p_code: session.code, p_secret: session.secret, p_end: button.dataset.end === 'yes' });
+    } catch (error) {
+      toast(error.message);
+      for (const other of $('quest-card').querySelectorAll('button')) other.disabled = false;
+    }
+    watcher.refresh();
+  });
 
   // Tegner bare på nytt når noe faktisk har endret seg, så animasjonene ikke starter om igjen.
   function view() {
@@ -619,6 +699,11 @@
           freezeEnd = Date.now() + (next.task.frozenFor || 0);
           const { kind, category, night, canSabotage, sabotages } = next.task;
           next = { ...next, task: { kind, category, night, canSabotage, sabotages } };
+        }
+        if (next.quest) {
+          questEnd = Date.now() + (next.quest.endsIn || 0) * 1000;
+          const { endsIn, ...quest } = next.quest;
+          next = { ...next, quest };
         }
         if (next.guess) {
           taskEnd = Date.now() + next.guess.endsIn * 1000;
@@ -1040,6 +1125,7 @@
     if (usesSecret()) return 'secret';
     if (!state) return null;
     if (state.phase === 'ready' && state.canSeeRole) return 'role';
+    if (state.phase === 'quest') return state.message ? 'message' : null;
     const self = state.players.find((player) => player.id === state.meId);
     return ['result', 'night'].includes(state.phase) && self && !self.eliminated && state.shield && state.shield.given ? 'shield' : null;
   }
@@ -1102,7 +1188,43 @@
   ];
   let secretUsed = null; // runden jeg har trykket i
 
+  // Den hemmelige beskjeden i langspillet. Alle har knappen og må åpne den, så ingen røper seg ved å se på mobilen.
+  let messageBusy = false;
+  let welcome = false; // vises én gang, rett etter et ja
+  function drawMessage() {
+    const { tempt, shield } = state.message;
+    const mates = (state.mates || []);
+    const card = (name, title, text, buttons = '') => `${icon(name)}<h2 id="secret-title">${title}</h2><p>${text}</p>${buttons}`;
+    let html;
+    if (welcome) html = card('mask', t('You are an impostor now'), `${esc(teamText(mates))}. ${t('Do not tell anyone.')}`);
+    else if (tempt === 'asked') {
+      html = card('mask', t('The impostors want you'), t('Will you change sides and become an impostor? Then you win with them. If you say no, you stay crew. The impostors know that they asked you, but the game tells nobody else.'), `
+        <button type="button" class="btn" data-tempt="yes">${t('Yes, I will join them')}</button><button type="button" class="btn" data-tempt="no">${t('No, I stay crew')}</button>`);
+    } else if (shield) html = card('shield-check', t('You have the shield'), t('You can not be killed tonight. You can still be voted out. Keep it a secret, or tell. It is up to you.'));
+    else html = card('lock', t('No message for you now'), t('Act as if you got one. Then nobody knows who did.'));
+    $('secret').innerHTML = `<div class="secret-message">${html}</div><button type="button" class="btn secondary" data-close>${t('Close')}</button>`;
+  }
+  async function answerTempt(yes) {
+    messageBusy = true;
+    for (const button of $('secret').querySelectorAll('[data-tempt]')) button.disabled = true;
+    try {
+      await api.rpc('imposter_tempt_answer', { p_code: session.code, p_secret: session.secret, p_yes: yes });
+      const fresh = await api.rpc('imposter_get_state', { p_code: session.code, p_secret: session.secret });
+      state = { ...state, message: fresh.message, mates: fresh.mates, myRole: fresh.myRole };
+      welcome = yes;
+    } catch (error) {
+      toast(error.message);
+    }
+    messageBusy = false;
+    if ($('secret').open && state.message) drawMessage();
+    watcher.refresh();
+  }
+
   function openSecret() {
+    if (peekMode() === 'message' && !$('secret').open) {
+      drawMessage();
+      return void $('secret').showModal();
+    }
     if (!usesSecret() || !session || $('secret').open) return;
     drawSecret();
     $('secret').showModal();
@@ -1123,11 +1245,14 @@
 
   function closeSecret() {
     if ($('secret').open) $('secret').close();
+    welcome = false;
     $('secret').innerHTML = '';
   }
 
   $('secret').addEventListener('click', async (event) => {
     if (event.target === $('secret') || event.target.closest('[data-close]')) return closeSecret();
+    const answer = event.target.closest('[data-tempt]');
+    if (answer) return void answerTempt(answer.dataset.tempt === 'yes');
     const button = event.target.closest('[data-sabotage]');
     if (!button || button.disabled || !state.task) return;
     const { night } = state.task;
@@ -1142,7 +1267,7 @@
   const peek = $('role-peek');
   peek.addEventListener('click', openSecret);
   peek.addEventListener('pointerdown', (event) => {
-    if (usesSecret()) return;
+    if (usesSecret() || peekMode() === 'message') return;
     event.preventDefault();
     try { peek.setPointerCapture(event.pointerId); } catch { /* ikke alle nettlesere */ }
     showRole();
@@ -1150,7 +1275,7 @@
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur']) peek.addEventListener(type, hideRole);
   // Med tastatur: hold mellomrom eller Enter inne.
   peek.addEventListener('keydown', (event) => {
-    if (usesSecret() || event.repeat || ![' ', 'Enter'].includes(event.key)) return;
+    if (usesSecret() || peekMode() === 'message' || event.repeat || ![' ', 'Enter'].includes(event.key)) return;
     event.preventDefault();
     showRole();
   });
@@ -1255,10 +1380,21 @@
     watcher.refresh();
   });
 
-  $('night-list').addEventListener('click', async (event) => {
+  $('night-kind').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-kind]');
+    if (!button || button.disabled || !state || state.phase !== 'night') return;
+    temptOn = button.dataset.kind === '1';
+    const mine = state.myRole === 'impostor' && state.nightPicks && state.nightPicks[state.meId];
+    if (mine) return void pickTonight(mine);
+    lastKey = '';
+    view();
+  });
+  $('night-list').addEventListener('click', (event) => {
     const button = event.target.closest('.choice');
     if (!button || !state || state.phase !== 'night') return;
-    const target = button.dataset.id;
+    pickTonight(button.dataset.id, button);
+  });
+  async function pickTonight(target, button) {
     // Crew: bare et notat til deg selv. Ingenting sendes.
     if (state.myRole !== 'impostor') {
       suspectPick = target;
@@ -1267,11 +1403,12 @@
     }
     const before = state;
     // Vis valget med en gang. Går noe galt, ruller vi tilbake.
-    state = { ...state, nightPicks: { ...(state.nightPicks || {}), [state.meId]: target } };
+    const others = (state.nightTempts || []).filter((id) => id !== state.meId);
+    state = { ...state, nightPicks: { ...(state.nightPicks || {}), [state.meId]: target }, nightTempts: temptOn ? [...others, state.meId] : others };
     lastKey = '';
     view();
     try {
-      await api.rpc('imposter_night_pick', { p_code: session.code, p_secret: session.secret, p_target: target });
+      await api.rpc('imposter_night_pick', { p_code: session.code, p_secret: session.secret, p_target: target, ...(temptOn ? { p_tempt: true } : {}) });
     } catch (error) {
       state = before;
       lastKey = '';
@@ -1279,7 +1416,7 @@
       toast(error.message);
     }
     watcher.refresh();
-  });
+  }
 
   $('vote-btn').addEventListener('click', async () => {
     if (!selected) return;
