@@ -1902,6 +1902,7 @@ begin
     ) end,
     'mates', v_mates,
     'night', v_night,
+    'roundNo', v_game.night_no,
     'nightPicks', v_picks,
     'nightResult', case when v_game.phase in ('ready', 'task', 'result') then v_game.night_result else null end,
     'task', case when v_game.phase = 'task' then jsonb_build_object(

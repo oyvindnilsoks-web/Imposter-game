@@ -298,7 +298,7 @@ window.ImposterFx = (() => {
   // `once` spiller hver hendelse én gang. `memory` husker potten og hvem som var ute sist.
   const SABOTAGE = {
     time: ['clock', t('Sabotage! 10 seconds are gone.')],
-    freeze: ['freeze', t('Sabotage! The tasks are frozen.')],
+    freeze: ['freeze', t('Sabotage! Someone froze the tasks.')],
     drain: ['drain', t('Sabotage! The shield lost 3 points.')],
   };
 
@@ -404,6 +404,10 @@ window.ImposterFx = (() => {
     return `${killed.length > 1 ? t('{names} were killed.', { names }) : t('{names} was killed.', { names })} ${quietText}`.trim();
   }
 
+  // Runden på skjermen følger nettene. Avstemmingene teller for seg selv i databasen, fordi en omstemning er en egen avstemning.
+  // En eldre database sender ikke roundNo.
+  const roundNo = (state) => state.roundNo || (state.nightResult && state.nightResult.night) || 0;
+
   // To på samme mobil heter «Ola & Kari».
   const isPair = (player) => / & /.test(player.name);
   function joinedText(players) {
@@ -411,5 +415,5 @@ window.ImposterFx = (() => {
     return pairs ? t('{n} teams, {p} pupils', { n: players.length, p: players.length + pairs }) : t('{n} joined', { n: players.length });
   }
 
-  return { reveal, suspense, then, winner, duelHtml, RPS_NAME, kill, banner, confetti, setupFullscreen, keepAwake, potHtml, shieldHtml, gameEffects, nightNote, isPair, joinedText, SABOTAGE };
+  return { reveal, suspense, then, winner, duelHtml, RPS_NAME, kill, banner, confetti, setupFullscreen, keepAwake, potHtml, shieldHtml, gameEffects, nightNote, roundNo, isPair, joinedText, SABOTAGE };
 })();

@@ -150,7 +150,7 @@ button, input, select { font: inherit; touch-action: manipulation; }
 .btn:active { transform: scale(0.98); }
 .btn:disabled { color: var(--muted); background: var(--fill); cursor: not-allowed; transform: none; }
 .btn.secondary { color: var(--accent-text); background: var(--accent-soft); }
-.btn.secondary:hover { background: color-mix(in srgb, var(--accent-soft) 85%, var(--accent)); }
+.btn.secondary:hover { background: color-mix(in srgb, var(--accent-soft) 95%, var(--accent)); }
 .btn.plain, .link-btn { color: var(--accent-text); background: none; font-weight: 500; }
 .btn.plain:hover, .link-btn:hover { background: var(--fill); }
 .btn.plain.danger { color: var(--danger); }
@@ -172,7 +172,7 @@ input {
 input::placeholder { color: var(--muted); opacity: 1; }
 input:focus { outline: 3px solid var(--accent); outline-offset: 0; background: var(--surface); }
 input.code { font-size: 24px; font-weight: 600; text-align: center; text-transform: uppercase; letter-spacing: 0.35em; padding-left: calc(16px + 0.35em); }
-#join-form label:first-child { margin-top: 0; }
+#join-form > label:first-child { margin-top: 0; }
 .names { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 12px; }
 
 .team-pick { margin: 20px 0 0; padding: 0; border: 0; }
@@ -213,6 +213,8 @@ input.code { font-size: 24px; font-weight: 600; text-align: center; text-transfo
 .hint { margin-top: 12px; font-size: 15px; color: var(--muted); }
 .hint:empty { display: none; }
 .warn { margin-top: 14px; padding: 12px 16px; font-size: 15px; color: var(--warn); background: var(--warn-soft); border-radius: 14px; }
+.notice.calm { color: var(--ink); background: var(--fill); }
+.sheet > .notice.calm { background: var(--surface); }
 .notice { padding: 14px 18px; font-weight: 500; color: var(--danger); background: var(--danger-soft); border-radius: 14px; }
 .card .notice { margin-top: 16px; }
 
@@ -334,6 +336,8 @@ input.code { font-size: 24px; font-weight: 600; text-align: center; text-transfo
 
 /* ---------------------------------------------------------------- Rolle og hemmelig ark */
 .sticky-action { position: sticky; bottom: 12px; z-index: 5; }
+/* Knappen følger med nederst først når et navn er valgt. */
+.sticky-action:has(:disabled) { position: static; }
 .has-peek .sticky-action { bottom: calc(84px + env(safe-area-inset-bottom)); }
 .has-peek .sheet { padding-bottom: 110px; }
 .role-bar { position: fixed; left: 0; right: 0; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 12; display: flex; justify-content: center; pointer-events: none; }
@@ -365,6 +369,10 @@ input.code { font-size: 24px; font-weight: 600; text-align: center; text-transfo
 .role-sheet.impostor { display: grid; gap: 4px; width: min(88vw, 340px); padding: 18px 20px; text-align: center; color: #fff; background: #c5000f; border-radius: 22px; box-shadow: var(--float); }
 .role-sheet.impostor strong { font-size: 22px; }
 
+/* Samme høyde for crew og impostorer, så ingen ser forskjell på avstand. */
+.secret[open] { display: flex; flex-direction: column; min-height: min(530px, calc(100dvh - 24px)); }
+.secret > * { flex: none; }
+.secret > [data-close] { margin-top: auto; }
 .secret { width: min(calc(100vw - 24px), 420px); max-height: calc(100dvh - 24px); margin: auto auto calc(12px + env(safe-area-inset-bottom)); padding: 22px 20px 20px; color: var(--ink); background: var(--surface); border: 0; border-radius: 28px; box-shadow: var(--float); overflow: auto; }
 .secret[open] { animation: sheet-in 0.35s var(--ease); }
 .secret::backdrop { background: rgba(0, 0, 0, 0.4); }
@@ -396,14 +404,16 @@ button.secret-row:disabled { color: var(--muted); cursor: not-allowed; }
 .steps li { padding: 4px 12px; border-radius: 999px; }
 .steps li.on { font-weight: 600; color: var(--ink); background: var(--surface); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14); }
 .qr-card { text-align: center; }
-.qr-card .qr { width: min(100%, 300px); margin: 0 auto; }
+.qr-card .qr { width: min(100%, 300px, max(200px, 30vh)); margin: 0 auto; }
 .qr-card .qr svg { display: block; width: 100%; height: auto; }
 .qr-card .code { margin-top: 8px; font-size: 40px; font-weight: 700; line-height: 1.1; letter-spacing: 0.18em; padding-left: 0.18em; }
 .qr-card .url { font-size: 15px; color: var(--muted); overflow-wrap: anywhere; }
 .big-clock { font-size: 72px; font-weight: 600; line-height: 1.05; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
 .big-clock.low { color: var(--danger); }
 #result-banner .status p:empty { display: none; }
-.grade-pick { margin-top: 18px; font-size: 15px; font-weight: 500; }
+.status h2:empty { display: none; }
+#vote-progress .section-title { margin-top: 0; }
+.grade-pick { margin-top: 0; font-size: 15px; font-weight: 500; }
 .grade-pick .segmented { margin-top: 6px; }
 .more { margin-top: 12px; }
 .more summary { display: grid; place-items: center; min-height: 44px; font-size: 15px; font-weight: 500; color: var(--accent-text); border-radius: 12px; cursor: pointer; list-style: none; }
@@ -448,6 +458,7 @@ button.secret-row:disabled { color: var(--muted); cursor: not-allowed; }
 @media (min-width: 700px) {
   .topbar { padding-left: 24px; padding-right: 24px; }
   .hero { padding: 40px 24px 24px; }
+  .wide .hero { padding-top: 24px; padding-bottom: 20px; }
   .hero h1 { font-size: 44px; }
   .sheet { padding-left: 24px; padding-right: 24px; }
   .card { padding: 28px; }

@@ -145,7 +145,7 @@ window.ImposterStage = (() => {
       const size = Math.max(26, Math.min(80, cellW * 0.6, cellH * 0.46));
       return { width, height, band, size, cy: height - 20, lobby: false, task: { cols, rows, cellW, cellH, x0: width * 0.03, y0: height - band + 10 } };
     }
-    const band = lobby ? 64 : Math.round(height * 0.25);
+    const band = lobby ? 64 : Math.round(height * 0.22);
     const fit = width / (count + 1.2);
     const size = lobby ? Math.min(40, fit) : Math.max(30, Math.min(84, band * 0.55, fit));
     const cy = height - band + (lobby ? band / 2 : 14 + size / 2);
@@ -228,8 +228,14 @@ window.ImposterStage = (() => {
       member.count = players.length;
       member.sprite.setDisplaySize(size, size);
       member.label.setY(m.task ? size * 0.92 : size / 2 + 4).setFontSize(Math.max(12, Math.min(20, size * 0.26)));
-      const labelSpace = m.task ? m.task.cellW : m.width * 0.86 / players.length;
-      member.label.setVisible(!m.lobby && member.label.width + 4 <= labelSpace);
+      const labelSpace = m.task ? m.task.cellW : 0;
+      // Navnene vises bare ved pultene. Ellers står de i listen til høyre. Lange navn kortes ned.
+      let name = player.name;
+      member.label.setVisible(Boolean(m.task)).setText(name);
+      while (m.task && member.label.width > labelSpace - 6 && name.length > 3) {
+        name = name.slice(0, -1).trim();
+        member.label.setText(`${name}…`);
+      }
       member.shadow.setVisible(!m.task).setPosition(0, size / 2 - 2).setDisplaySize(size * 0.9, size * 0.22);
       member.zzz.setY(-size / 2 - 2);
 

@@ -251,7 +251,7 @@
         : t('Nobody was voted out this round.');
     }
 
-    $('result-round').textContent = t('Round {n}', { n: result.round });
+    $('result-round').textContent = t('Round {n}', { n: fx.roundNo(state) || result.round });
     const max = Math.max(1, ...Object.values(result.counts));
     $('result-list').innerHTML = state.players
       .filter((player) => player.id in result.counts)
@@ -366,13 +366,9 @@
     const status = $('night-status');
     status.className = 'night-status';
     status.textContent = t('This is only for you. Nobody else sees who you pick.');
-    const pot = state.pot;
-    const next = pot ? pot.goals[Math.min(pot.level, pot.goals.length - 1)] : 1;
-    const percent = pot ? Math.min(100, (pot.points / next) * 100) : 0;
     $('mission-box').hidden = false;
     $('mission-box').innerHTML = missionHtml({
-      title: t('Your task'), text: t('Earn points for the team.'), percent, note: t('Solve English tasks to fill the pot.'),
-      button: `<button type="button" class="btn" id="crew-task-btn">${t('Earn points')}</button>`,
+      title: t('Next: the task round'), text: t('Tasks open when the night is over.'), note: t('Right answers charge the shield.'),
     });
     const others = state.players.filter((player) => !player.eliminated && player.id !== self.id);
     if (!others.some((player) => player.id === suspectPick)) suspectPick = null;
@@ -459,6 +455,7 @@
     const note = ['ready', 'voting', 'result'].includes(phase) ? fx.nightNote(state, killed) : '';
     $('kill-note').hidden = !note;
     $('kill-note').textContent = note;
+    $('kill-note').classList.toggle('calm', !killed.length);
     fx.gameEffects({ state, killed, memory, live: effectsReady, once, avatarHtml, meId: self.id });
     // De som er ute får en lenke til Glosemester, mens spillet pågår
     $('out-note').hidden = !(self.eliminated && ['ready', 'night', 'task', 'voting', 'result', 'duel'].includes(phase));
@@ -1089,7 +1086,7 @@
     }).join('');
     $('secret').innerHTML = `<h2 id="secret-title"><i class="role-dot ${impostor ? 'impostor' : 'crew'}"></i>${roleTitle(secretFor.role)}</h2>
       <p>${esc(lead)}</p><p class="secret-note">${note}</p>${rows}
-      ${impostor ? `<p class="secret-note">${t('Blend in: open the tasks like everyone else. Your answers do not count.')}</p>` : ''}
+      <p class="secret-note">${impostor ? t('Blend in: open the tasks like everyone else. Your answers do not count.') : t('Your right answers count. Talk about who you trust before you vote.')}</p>
       <button type="button" class="btn secondary" data-close>${t('Close')}</button>`;
   }
 
@@ -1193,7 +1190,6 @@
   });
 
   $('mission-box').addEventListener('click', async (event) => {
-    if (event.target.closest('#crew-task-btn')) return $('task-btn').click();
     if (!event.target.closest('#card-btn')) return;
     event.target.disabled = true;
     try {

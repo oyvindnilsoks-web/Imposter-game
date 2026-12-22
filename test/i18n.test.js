@@ -48,9 +48,13 @@ test('translations keep the same placeholders', () => {
 test('every icon that is used exists', () => {
   const icons = new Set([...read('public/icons.js').matchAll(/^ {4}'([\w-]+)': '</gm)].map((match) => match[1]));
   const used = [];
-  for (const page of pages) used.push(...[...read(`public/${page}`).matchAll(/data-icon="([\w-]+)"/g)].map((match) => match[1]));
+  for (const page of [...pages, 'manual.html']) used.push(...[...read(`public/${page}`).matchAll(/data-icon="([\w-]+)"/g)].map((match) => match[1]));
   for (const file of ['player', 'host', 'board', 'fx', 'arcade', 'stage']) used.push(...[...read(`public/${file}.js`).matchAll(/\bicon\('([\w-]+)'\)/g)].map((match) => match[1]));
   assert.deepEqual(used.filter((name) => !icons.has(name)), []);
+});
+
+test('the manual only shows pictures that exist', () => {
+  for (const match of read('public/manual.html').matchAll(/src="(\/[^"]+)"/g)) assert.ok(fs.existsSync(path.join(root, 'public', match[1])), match[1]);
 });
 
 test('the pages load nothing from Google', () => {

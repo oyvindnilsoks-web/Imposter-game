@@ -36,14 +36,14 @@ async function run(browser) {
   await host.addInitScript(data => localStorage.setItem('imposter-host', JSON.stringify(data)), { code, secret: h.p_host_secret });
   await host.goto(url + '/host');
   await board.goto(url + '/board?code=' + code);
-  const next = id => host.locator('#' + id + '-btn.next-step:visible');
+  const next = id => host.locator('#' + id + '-btn:visible');
   await next('night').click();
   await host.locator('#more-box summary').click();
   await host.locator('#night-end-btn').click();
   await board.locator('#task-message').waitFor();
   await post('/__sql', { sql: "update imposter_games set task_ends_at = now() - interval '1 second' where code = $1", params: [code] });
-  await board.locator('#starter').waitFor();
-  assert.equal((await board.locator('#starter').innerText()).includes('because'), grade === 7);
+  await board.locator('.b-starter').waitFor();
+  assert.equal((await board.locator('.b-starter').innerText()).includes('because'), grade === 7);
   const vote = (i, target) => rpc('cast_vote', { p_code: code, p_secret: players[i].secret, p_target: players[target].playerId });
   await vote(0, 3);
   await board.locator('.tag.ok').first().waitFor();

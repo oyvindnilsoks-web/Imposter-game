@@ -190,7 +190,7 @@
   // ---------------------------------------------------------------- Scenene
   function killNote(killed) {
     const text = ['ready', 'task', 'voting', 'result'].includes(state.phase) ? fx.nightNote(state, killed) : '';
-    return text ? `<div class="b-note">${esc(text)}</div>` : '';
+    return text ? `<div class="b-note${killed.length ? '' : ' calm'}">${esc(text)}</div>` : '';
   }
 
   const face = (player) => `<div class="b-face"><div class="avatar">${avatarHtml(player)}</div>${esc(player.name)}</div>`;
@@ -318,7 +318,7 @@
       if (!player.connected && phase === 'lobby') classes.push('offline');
       let tag = '';
       if (!player.eliminated && phase === 'voting') tag = player.voted ? `<span class="tag ok">${icon('check')}</span>` : '';
-      else if (!player.eliminated && phase === 'task') tag = `<span class="tag${player.taskOpen ? '' : ' ok'}">${player.taskCount || 0}</span>`;
+      else if (!player.eliminated && phase === 'task') tag = `<span class="tag${player.taskCount && !player.taskOpen ? ' ok' : ''}">${player.taskCount || 0}</span>`;
       else if (impostor) tag = `<span class="tag imp">${icon('mask')}</span>`;
       else if (phase === 'result' && result && result.counts && result.counts[player.id] > 0) {
         tag = `<span class="tag${player.id === result.eliminatedId ? ' out' : ''}">${result.counts[player.id]}</span>`;
@@ -352,7 +352,7 @@
     $('b-phase').classList.toggle('strip', stepNo !== undefined);
     $('b-phase').innerHTML = stepNo === undefined ? esc(PHASE_LABEL[phase] || phase)
       : STEPS.map((label, i) => `<b class="${i === stepNo ? 'on' : i < stepNo ? 'done' : ''}">${label}</b>`).join('');
-    const roundNo = phase === 'night' ? state.night.no : state.nightResult ? state.nightResult.night : 0;
+    const roundNo = fx.roundNo(state);
     $('b-round').hidden = !roundNo || stepNo === undefined;
     $('b-round').textContent = t('Round {n}', { n: roundNo });
     $('b-game').textContent = state.code;
@@ -404,7 +404,7 @@
     grid.innerHTML = tilesHtml();
     fitGrid();
 
-      // Skjoldet og fellespotten nederst
+    // Skjoldet og fellespotten nederst
     const showPot = Boolean(state.pot) && ['ready', 'night', 'task', 'voting', 'result'].includes(phase);
     const shield = showPot ? fx.shieldHtml(state) : '';
     $('b-foot').hidden = !showPot;

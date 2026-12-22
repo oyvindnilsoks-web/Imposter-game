@@ -42,6 +42,7 @@ html.board { font-size: clamp(11px, min(1.15vw, 2vh), 44px); }
 .b-text { max-width: 40rem; font-size: 1.6rem; line-height: 1.35; color: var(--muted); }
 .b-text:empty { display: none; }
 .b-note { padding: 0.7rem 1.4rem; font-size: 1.4rem; font-weight: 500; color: var(--danger); background: var(--danger-soft); border-radius: 1rem; }
+.b-note.calm { color: var(--ink); background: var(--fill); }
 .b-icon .icon { width: 6rem; height: 6rem; stroke-width: 1.4; color: var(--accent-text); }
 .b-clock { font-size: 9rem; font-weight: 600; line-height: 1; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
 .b-clock.low { color: var(--danger); }
@@ -77,6 +78,13 @@ html.board { font-size: clamp(11px, min(1.15vw, 2vh), 44px); }
 .b-face .avatar, .b-out-face .avatar { width: 6rem; height: 6rem; font-size: 3.2rem; }
 .b-out-face .avatar { filter: grayscale(1); }
 .b-reveal .avatar { box-shadow: 0 0 0 0.25rem var(--danger); }
+/* Omstemningen har både ansikter og ring, så begge er mindre. */
+.b-scene:has(.b-vote):has(.b-faces) { gap: 0.6rem; }
+.b-scene:has(.b-vote):has(.b-faces) .b-title { font-size: 2.6rem; }
+.b-scene:has(.b-vote) .b-face .avatar { width: 4.4rem; height: 4.4rem; font-size: 2.4rem; }
+.b-scene:has(.b-vote):has(.b-faces) .b-ring { width: 10rem; height: 10rem; }
+.b-scene:has(.b-vote):has(.b-faces) .b-ring-text b { font-size: 2.8rem; }
+.b-scene:has(.b-vote):has(.b-faces) .b-ring-text span { font-size: 0.95rem; }
 .b-winner { font-size: 4.6rem; }
 .board-page.win .b-icon .icon { color: var(--ok); }
 .board-page.lose .b-icon .icon { color: var(--danger); }
@@ -114,7 +122,9 @@ html.board { font-size: clamp(11px, min(1.15vw, 2vh), 44px); }
 .b-tile .tag.imp, .b-tile .tag.out { color: #fff; background: #c5000f; }
 /* Mange spillere: kompakte rader med lite bilde og navnet ved siden av */
 .b-grid.list { --face: 1.9rem; --name: 1.05rem; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.35rem; }
-.b-grid.tight { --face: 1.5rem; --name: 0.95rem; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.3rem; }
+.b-grid.tight { --face: 1.4rem; --name: 0.9rem; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.3rem; }
+.b-grid.tight .b-tile { gap: 0.35rem; padding-inline: 0.35rem; }
+.b-grid.tight .tag { min-width: 1.2rem; height: 1.2rem; padding: 0 0.25rem; font-size: 0.8rem; }
 .b-grid.list .b-tile { grid-template-columns: auto minmax(0, 1fr) auto; align-content: center; align-items: center; justify-items: start; gap: 0.5rem; padding: 0.25rem 0.5rem; text-align: left; border-radius: 0.8rem; }
 .b-grid.list .tag { position: static; height: 1.4rem; min-width: 1.4rem; font-size: 0.9rem; }
 

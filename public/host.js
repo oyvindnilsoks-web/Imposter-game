@@ -191,8 +191,7 @@
     const canVote = state.activeCount >= 2 && (phase !== 'ready' || validPick);
 
     const game = t('Game {code}', { code: state.code });
-    const roundNo = state.nightResult ? state.nightResult.night : 1;
-    const roundText = `${game} · ${t('Round {n}', { n: phase === 'night' ? state.night.no : roundNo })}`;
+    const roundText = `${game} · ${t('Round {n}', { n: fx.roundNo(state) || 1 })}`;
     if (phase === 'lobby') setHero(game, t('Lobby'), t('Waiting for students to scan the QR code.'));
     else if (phase === 'ready') setHero(game, t('The game is on'), validPick ? t('Check your role. Keep it secret.') : t('Pick the impostors in secret.'));
     else if (phase === 'night') setHero(roundText, t('Night'), t('The impostors are choosing.'));
@@ -208,6 +207,7 @@
     const note = ['ready', 'task', 'voting', 'result'].includes(phase) ? fx.nightNote(state, killed) : '';
     $('kill-note').hidden = !note;
     $('kill-note').textContent = note;
+    $('kill-note').classList.toggle('calm', !killed.length);
     fx.gameEffects({ state, killed, memory, live: effectsReady, once, avatarHtml, sfx: (name) => snd.sfx(name) });
 
     // Musikk følger fasen. Lyder ved fasebytte spilles bare live, ikke ved omlasting.
@@ -243,12 +243,12 @@
     $('banner-clock').hidden = phase !== 'night' && phase !== 'task';
     if (phase === 'task') {
       $('banner-avatar').innerHTML = icon('pencil');
-      $('banner-title').textContent = t('Task round');
+      $('banner-title').textContent = '';
       $('banner-text').textContent = '';
       tickClock();
     } else if (phase === 'night') {
       $('banner-avatar').innerHTML = icon('moon');
-      $('banner-title').textContent = t('Night');
+      $('banner-title').textContent = '';
       $('banner-text').textContent = '';
       tickClock();
     } else if (phase === 'result') {
@@ -299,7 +299,7 @@
     const voteReady = canVote && !nightReady && ['ready', 'result'].includes(phase);
     $('vote-btn').hidden = !voteReady;
     $('vote-btn').textContent = runoff ? t('Vote again, tied players only') : t('Start vote');
-    $('night-btn').textContent = t('Start round {n}', { n: state.nightResult ? state.nightResult.night + 1 : 1 });
+    $('night-btn').textContent = t('Start round {n}', { n: fx.roundNo(state) + 1 });
     $('night-btn').disabled = !nightReady;
     $('grade-pick').hidden = phase !== 'lobby' && phase !== 'ready';
     for (const chip of $('grade-pick').querySelectorAll('[data-grade]')) chip.classList.toggle('on', Number(chip.dataset.grade) === state.grade);

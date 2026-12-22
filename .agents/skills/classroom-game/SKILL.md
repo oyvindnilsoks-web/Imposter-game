@@ -15,7 +15,7 @@ Start by playing one round with the local database. Write down what an active pu
 | Talk and vote | Speak to a partner, then vote | Model the sentence once | All votes or timeout |
 | Result | Look at the board | Read the result aloud | Runoff if tied, otherwise next night or end |
 
-Keep one primary action. A runoff goes straight back to voting. Check the second tie, duel, winner and replay separately. Use server deadlines and recheck eligibility inside SQL. Keep the board anonymous and compare public snapshots for equivalent actions by each role.
+Keep one primary action. A runoff goes straight back to voting. Check the second tie, duel, winner and replay separately. The shield is earned again every round and the sabotage limit is one per impostor per round. Use server deadlines and recheck eligibility inside SQL. Keep the board anonymous and compare public snapshots for equivalent actions by each role.
 
 ## English and inclusion
 
@@ -25,11 +25,15 @@ Keep one primary action. A runoff goes straight back to voting. Check the second
 - Give pupils who are out a meaningful activity. Check that it never reveals live roles. Make sure the game works with sound off and reduced motion.
 - For a classroom trial, note how many pupils need help after the first round, whether both partners speak, and where the teacher hesitates. Use anonymous counts.
 
+## Look and text
+
+Calm surfaces, one blue action colour, red only for impostors and danger, green for the shield. No glow, gold or 3D buttons. Colours are tokens in `public/styles.css`. Every new text goes through `t()` and needs a Norwegian entry in `public/i18n.js`. When a rule changes, update `public/manual.html` too.
+
 ## Verification
 
 Run npm test in the repository root. With Playwright available, start the local server in an isolated environment using IMPOSTER_TEST_SQL=1 npm run local. Never expose this test server publicly. From a temporary directory run node /absolute/path/to/.agents/skills/classroom-game/round.cjs 5 and repeat with 7. Set CHROMIUM to a local browser executable if needed. The script creates synthetic players, advances the task deadline and writes vote and tie screenshots. Inspect them for clipped names, competing buttons and hidden messages. Stop the test server after use.
 
-Check narrow phones separately. Hold and release the role button without moving, then drag to the private action. Verify one time deduction, an anonymous board message and no persistent role label. Distinguish simulation, preview and classroom observations in the draft PR.
+Check narrow phones separately. In the task round, open the Secret sheet as crew and as an impostor. Both must look alike from a distance. Use each sabotage once and verify one effect, an anonymous board message and no persistent role label. Check both languages and a pair (“Ola & Kari”). Distinguish simulation, preview and classroom observations in the draft PR.
 
 ## Design references
 
