@@ -221,6 +221,7 @@
             <p class="b-text">${t('Alone, or two together on one phone.')}</p>
             <div class="b-code">${esc(state.code)}</div>
             <div class="b-url">${esc(location.host)}</div>
+            <button type="button" class="b-video" data-video>${icon('play')}${t('Show the rules video')}</button>
           </div>
         </div>`;
       case 'ready':
@@ -455,6 +456,8 @@
       if (lastPhase === 'lobby' && phase === 'ready') snd.sfx('start');
       if (lastPhase !== 'voting' && phase === 'voting') snd.sfx('vote');
     }
+    // Regelvideoen viker når runden går videre, så ingen går glipp av natten.
+    if (lastPhase && lastPhase !== phase && phase !== 'ready') window.ImposterVideo.close();
     lastPhase = phase;
     lastCount = count;
     effectsReady = true;

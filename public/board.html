@@ -27,6 +27,7 @@
       <label class="sr-only" for="enter-code">Game code</label>
       <input id="enter-code" class="code" maxlength="4" placeholder="ABCD" autocapitalize="characters" spellcheck="false">
       <button class="btn" type="submit" id="enter-btn">Show live</button>
+      <button class="btn plain" type="button" data-video><i data-icon="play"></i>Show the rules video</button>
       <div class="error" id="enter-error" role="alert"></div>
       <div class="b-recent" id="recent" hidden></div>
     </form>
@@ -40,6 +41,7 @@
       <span class="b-chip" id="b-round" hidden></span>
       <span class="b-top-gap"></span>
       <span class="b-chip game" id="b-game"></span>
+      <button type="button" class="b-btn" data-video aria-label="Show the rules video" title="Show the rules video"><i data-icon="play"></i></button>
       <button type="button" class="b-btn text" id="lang-btn" hidden></button>
       <button type="button" class="b-btn" id="scene-btn" hidden></button>
       <button type="button" class="b-btn" id="snd-btn" aria-label="Sound" hidden></button>
@@ -72,6 +74,7 @@
   <script src="/fx.js"></script>
   <script src="/sound.js"></script>
   <script src="/stage.js"></script>
+  <script src="/video.js"></script>
   <script src="/board.js"></script>
 </body>
 </html>
