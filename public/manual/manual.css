@@ -92,6 +92,8 @@ figcaption b { color: var(--ink); } .parts figcaption b { display: block; font-s
 .track .night { background: #1d1d1f; }
 .track span { display: flex; align-items: center; gap: 1.5mm; font-size: 11pt; font-weight: 650; white-space: nowrap; }
 .track small { font-size: 9.5pt; }
+.track.five { grid-template-columns: repeat(5, 1fr); }
+.long { margin-top: 5mm; } .long figure.ph { max-width: 44mm; }
 .phase { display: grid; grid-template-columns: 38mm 1fr; gap: 7mm; align-items: center; padding: 3mm 0; border-top: 1px solid var(--line); }
 .phase figure.ph { height: 43mm; overflow: hidden; border: 1.3mm solid #1d1d1f; border-bottom: 0; border-radius: 5mm 5mm 0 0; align-self: end; margin-bottom: -3mm; }
 .phase figure.ph img { border: 0; border-radius: 0; margin-top: -4.5mm; }
@@ -166,6 +168,12 @@ figure.ph.big { max-width: 58mm; }
 .say { font-size: 17pt; font-weight: 600; line-height: 1.5; letter-spacing: -0.01em; }
 .back footer { position: absolute; left: 17mm; right: 17mm; bottom: 12mm; display: flex; flex-wrap: wrap; gap: 2mm 6mm; padding-top: 3mm; font-size: 10pt; border-top: 1px solid var(--line); }
 
+/* Sider med mye tekst: litt mindre luft, bare på papir og bred skjerm */
+@media print, (min-width: 841px) {
+  .tight { padding-top: 20mm; } .tight .intro { margin-bottom: 4mm; font-size: 12pt; } .tight td, .tight th { padding-block: 1.5mm; }
+  .tight .faq dt, .tight .faq dd { padding-block: 2.1mm; } .tight .teach { margin-top: 4mm; grid-template-columns: 1fr 1.1fr; } .tight .r2 { margin-bottom: 4mm; }
+}
+
 @media print {
   html, body { background: #fff; }
   .tools { display: none; }
@@ -188,7 +196,7 @@ figure.ph.big { max-width: 58mm; }
   .two, .parts, .teach, .steps > li, .split, .duel, .imp-row, .phrases, .icons.cols, .quick, .split3, .faq { grid-template-columns: minmax(0, 1fr); }
   .parts .ph, figure.ph, figure.ph.big, .split figure.ph { max-width: 230px; margin: 0 auto; }
   .steps .pair figure.ph { width: 46%; } .pair { justify-content: center; }
-  .track { grid-template-columns: 1fr 1fr; } .track span { font-size: 16px; } .track small { font-size: 14px; }
+  .track, .track.five { grid-template-columns: 1fr 1fr; } .track span { font-size: 16px; } .track small { font-size: 14px; }
   .phase { grid-template-columns: 110px minmax(0, 1fr); gap: 16px; align-items: start; padding: 16px 0; }
   .phase figure.ph { height: 190px; margin: 0; border-bottom: 1.3mm solid #1d1d1f; border-radius: 5mm; }
   .shieldbox { grid-template-columns: minmax(0, 1fr); } .shieldbox > .icon { width: 64px; height: 64px; }

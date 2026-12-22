@@ -209,3 +209,36 @@ html.board { font-size: clamp(11px, min(1.15vw, 2vh), 44px); }
   .b-lobby, .b-foot { grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; }
   .b-foot > div { width: 100%; text-align: left; }
 }
+
+/* ---------------------------------------------------------------- Langspillet: oppdraget, og rollen til den som er ute */
+.b-quest { width: 100%; max-width: 62rem; gap: 1.1rem; }
+.b-quest .b-title { font-size: 3.6rem; }
+.b-quest .b-text { max-width: none; }
+.b-quest .b-text b { color: var(--ink); font-weight: 600; }
+.b-quest-text { font-size: 1.9rem; color: var(--ink); white-space: pre-line; }
+.b-quest-done { padding: 0.7rem 1.4rem; background: var(--fill); border-radius: 1.1rem; }
+.b-quest .b-clock { font-size: 6rem; }
+.b-quest-judge { display: flex; align-items: center; gap: 0.8rem; font-size: 2rem; font-weight: 600; }
+.b-quest-judge .icon { width: 3rem; height: 3rem; color: var(--accent-text); }
+.b-quest-rule { font-size: 1.25rem; font-weight: 500; color: var(--warn); }
+.b-quest-rule .icon { margin-right: 0.5rem; }
+.b-quest.small { gap: 0.7rem; }
+.b-quest.small .b-title { font-size: 2.6rem; }
+.b-quest.small .b-text { font-size: 1.4rem; }
+.b-quest.small .b-clock { font-size: 4.2rem; }
+.b-quest.small .b-quest-rule { font-size: 1.1rem; }
+.b-quest.tiny .b-title { font-size: 1.9rem; }
+.b-quest.tiny .b-text { font-size: 1.15rem; }
+.b-quest.line { gap: 0.4rem; }
+.b-quest.line .b-text { font-size: 0.95rem; }
+.b-quest.line .b-clock { font-size: 3rem; }
+.b-verdict { display: flex; align-items: center; gap: 1.1rem; padding: 0.9rem 1.8rem; text-align: left; border-radius: 1.4rem; }
+.b-verdict > .icon { width: 3.4rem; height: 3.4rem; }
+.b-verdict b, .b-verdict span { display: block; }
+.b-verdict b { font-size: 2.2rem; font-weight: 600; }
+.b-verdict span { font-size: 1.3rem; color: var(--ink); overflow-wrap: anywhere; }
+.b-verdict.yes { color: var(--ok); background: var(--ok-soft); }
+.b-verdict.no { color: var(--danger); background: var(--danger-soft); }
+.b-role { display: flex; align-items: center; gap: 0.6rem; padding: 0.5rem 1.4rem; font-size: 1.9rem; font-weight: 600; border-radius: 2rem; }
+.b-role.imp { color: var(--danger); background: var(--danger-soft); }
+.b-role.ok { color: var(--ok); background: var(--ok-soft); }

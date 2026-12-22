@@ -29,6 +29,7 @@
   let stageKey = '';
   let nightEnd = 0;
   let taskEnd = 0; // når oppgaverunden eller avstemmingen slutter
+  let questEnd = 0; // når tiden til oppdraget er ute
   let series = null;
   let lastPhase = null;
   let lastCount = 0;
@@ -145,6 +146,11 @@
           taskEnd = Date.now() + next.task.endsIn * 1000;
           next = { ...next, task: { kind: next.task.kind, category: next.task.category, night: next.task.night, sabotages: next.task.sabotages } };
         }
+        if (next.quest) {
+          questEnd = Date.now() + (next.quest.endsIn || 0) * 1000;
+          const { endsIn, ...quest } = next.quest;
+          next = { ...next, quest };
+        }
         if (next.guess) {
           taskEnd = Date.now() + next.guess.endsIn * 1000;
           next = { ...next, guess: { open: next.guess.open, mine: next.guess.mine, list: next.guess.list } };
@@ -193,7 +199,7 @@
 
   // ---------------------------------------------------------------- Scenene
   function killNote(killed) {
-    const text = ['ready', 'task', 'voting', 'result'].includes(state.phase) ? fx.nightNote(state, killed) : '';
+    const text = ['ready', 'task', 'quest', 'voting', 'result'].includes(state.phase) ? fx.nightNote(state, killed) : '';
     return text ? `<div class="b-note${killed.length ? '' : ' calm'}">${esc(text)}</div>` : '';
   }
 
@@ -209,6 +215,37 @@
       <div class="b-ring-text"><b id="ring-count">${count}</b><span id="ring-total">${label}</span></div>
     </div>`;
   }
+
+  // Langspillet: oppdraget og klokka. Tavla viser aldri hva læreren har trykket før resultatet er klart.
+  function questHtml(killed) {
+    const { quest } = state;
+    if (quest.step === 'plan') {
+      return `<div class="b-scene">
+        ${killNote(killed)}
+        <div class="b-icon">${icon('target')}</div>
+        <h2 class="b-title">${t('A mission is coming')}</h2>
+        <p class="b-text">${t('Check the secret message on your phone. Then talk: what happened last night?')}</p>
+      </div>`;
+    }
+    if (quest.step === 'talk') {
+      return `<div class="b-scene">
+        <div class="b-verdict ${quest.approved ? 'yes' : 'no'}">${icon(quest.approved ? 'check' : 'x')}<div><b>${quest.approved ? t('Approved') : t('Not approved')}</b><span>${esc(quest.title)}</span></div></div>
+        <h2 class="b-title">${t('Round table')}</h2>
+        <p class="b-text">${t('Who helped? Who made it harder? Talk before you vote.')}</p>
+        <div class="b-starter" lang="en">“I suspect … because in the mission …”</div>
+      </div>`;
+    }
+    return `<div class="b-scene b-quest">
+      <h2 class="b-title">${esc(quest.title)}</h2>
+      ${quest.text ? `<p class="b-text b-quest-text">${esc(quest.text)}</p>` : ''}
+      ${quest.done ? `<p class="b-text b-quest-done"><b>${t('To be approved:')}</b> ${esc(quest.done)}</p>` : ''}
+      ${quest.step === 'run' ? '<div class="b-clock" id="clock">–:––</div>' : `<div class="b-quest-judge">${icon('eye')}${t('The teacher is judging')}</div>`}
+      <p class="b-quest-rule">${icon('shield-check')}${t('Do not break anything, and do not do anything dangerous.')}</p>
+    </div>`;
+  }
+
+  // Rollen til en som er stemt ut. En eldre database sender den ikke.
+  const roleHtml = (role) => (role ? `<div class="b-role ${role === 'impostor' ? 'imp' : 'ok'}">${icon(role === 'impostor' ? 'mask' : 'user')}${role === 'impostor' ? t('Was an impostor') : t('Was crew')}</div>` : '');
 
   function stageHtml(byId, killed) {
     const { phase, result, round } = state;
@@ -230,7 +267,7 @@
           <div class="b-icon">${icon('eye')}</div>
           <h2 class="b-title">${round === 0 ? t('Check your role') : t('Talk it over')}</h2>
           <p class="b-text">${round === 0
-            ? t('Hold the button on your phone to see your role. Keep it secret!')
+            ? t('Hold the button on your phone to see your role. You can not see it later!')
             : t('Who do you trust? Say it in English before the next vote.')}</p>
         </div>`;
       case 'night':
@@ -247,6 +284,8 @@
           <p class="b-text" id="task-message">${esc(fx.nightNote(state, killed))}</p></div>
           <div class="b-clock" id="clock">–:––</div>
         </div>`;
+      case 'quest':
+        return questHtml(killed);
       case 'guess': {
         if (state.guess.open) {
           return `<div class="b-scene">
@@ -268,11 +307,19 @@
           <div class="b-starter" lang="en">“I think it’s … because …”</div>
         </div>`;
       }
+      case 'finale':
+        return `<div class="b-scene">
+          <h2 class="b-title">${t('The finale')}</h2>
+          <p class="b-text">${t('Are all the impostors out? Choose on your phone: end the game, or vote one more out.')}</p>
+          <div class="b-vote">${ring(state.voteCount, state.activeCount)}
+          <p class="b-text">${t('Everyone must want to end it. If one impostor is still here, the impostors win.')}</p></div>
+        </div>`;
       case 'voting': {
         const runoff = state.inRunoff ? state.players.filter((player) => (state.candidateIds || []).includes(player.id)) : [];
         return `<div class="b-scene">
           ${killNote(killed)}
           <h2 class="b-title">${state.inRunoff ? t('Vote again!') : t('Talk & vote')}</h2>
+          ${state.finale && state.finale.end !== undefined && !state.inRunoff ? `<div class="b-note calm">${t('End the game: {n}. One more vote: {m}. So the game goes on!', { n: state.finale.end, m: state.finale.again })}</div>` : ''}
           ${runoff.length ? `<div class="b-faces">${runoff.map(face).join('')}</div>` : ''}
           <div class="b-vote">${ring(state.voteCount, state.activeCount)}
           <div><div class="b-starter" lang="en">“${esc(starter(state.grade, round))}”</div>
@@ -294,7 +341,7 @@
             <div class="b-bar-track"><div class="b-bar-fill" style="width:${(row.n / max) * 100}%;animation-delay:${i * 120}ms"></div><div class="b-bar-name">${esc(row.player.name)}</div></div>
             <b>${row.n}</b></div>`).join('');
         const head = out
-          ? `<div class="b-out-face"><div class="avatar">${avatarHtml(out)}</div></div><h2 class="b-title">${esc(t('{name} is out!', { name: out.name }))}</h2>`
+          ? `<div class="b-out-face"><div class="avatar">${avatarHtml(out)}</div></div><h2 class="b-title">${esc(t('{name} is out!', { name: out.name }))}</h2>${roleHtml(result.role)}`
           : tied.length
             ? `<div class="b-faces">${tied.map(face).join('')}</div><h2 class="b-title">${t('Tie! Runoff next')}</h2>`
             : `<div class="b-icon">${icon('tie')}</div><h2 class="b-title">${t('Tie. Nobody is out.')}</h2>`;
@@ -343,15 +390,17 @@
       const classes = ['b-tile'];
       if (fresh) classes.push('fresh');
       if (player.eliminated && !impostor) classes.push('out');
+      const gone = player.eliminated && player.role;
       if (impostor) classes.push('imp');
       if (!player.connected && phase === 'lobby') classes.push('offline');
       let tag = '';
-      if (!player.eliminated && (phase === 'voting' || (phase === 'guess' && state.guess.open))) tag = player.voted ? `<span class="tag ok">${icon('check')}</span>` : '';
+      if (!player.eliminated && (phase === 'voting' || (phase === 'guess' && state.guess.open) || phase === 'finale')) tag = player.voted ? `<span class="tag ok">${icon('check')}</span>` : '';
       else if (!player.eliminated && phase === 'task') tag = `<span class="tag${player.taskCount && !player.taskOpen ? ' ok' : ''}">${player.taskCount || 0}</span>`;
       else if (impostor) tag = `<span class="tag imp">${icon('mask')}</span>`;
       else if (phase === 'result' && result && result.counts && result.counts[player.id] > 0) {
         tag = `<span class="tag${player.id === result.eliminatedId ? ' out' : ''}">${result.counts[player.id]}</span>`;
-      } else if (!player.eliminated && (state.clueIds || []).includes(player.id)) tag = `<span class="tag ok">${t('Crew')}</span>`;
+      } else if (gone) tag = `<span class="tag${gone === 'impostor' ? ' imp' : ''}">${gone === 'impostor' ? t('Impostor') : t('Crew')}</span>`;
+      else if (!player.eliminated && (state.clueIds || []).includes(player.id)) tag = `<span class="tag ok">${t('Crew')}</span>`;
       else if (!player.eliminated && (state.detectiveIds || []).includes(player.id)) tag = `<span class="tag sus">${icon('detective')}</span>`;
       return `<li class="${classes.join(' ')}" style="--i:${index}"><div class="avatar">${avatarHtml(player)}</div><div class="n">${esc(player.name)}</div>${tag}</li>`;
     }).join('');
@@ -359,7 +408,7 @@
 
   // ---------------------------------------------------------------- Tegning
   const PHASE_LABEL = { duel: t('Duel'), lobby: t('Lobby'), ready: t('Get ready'), over: t('Game over'), ended: t('Ended') };
-  const STEPS = [t('Night'), t('Task'), t('Vote'), t('Result')];
+  const stepNames = () => [t('Night'), state.mode === 'long' ? t('Mission') : t('Task'), t('Vote'), t('Result')];
 
   function render() {
     if (state.series !== series) {
@@ -376,11 +425,11 @@
     document.body.className = `board-page ${theme}`;
 
     // Fasestripe: klassen ser hvor vi er i rytmen Night, Task, Vote, Result
-    const STEP_OF = { night: 0, task: 1, guess: 2, voting: 2, result: 3, duel: 3 };
+    const STEP_OF = { finale: 2, night: 0, task: 1, quest: phase === 'quest' && state.quest.step === 'talk' ? 2 : 1, guess: 2, voting: 2, result: 3, duel: 3 };
     const stepNo = STEP_OF[phase];
     $('b-phase').classList.toggle('strip', stepNo !== undefined);
     $('b-phase').innerHTML = stepNo === undefined ? esc(PHASE_LABEL[phase] || phase)
-      : STEPS.map((label, i) => `<b class="${i === stepNo ? 'on' : i < stepNo ? 'done' : ''}">${label}</b>`).join('');
+      : stepNames().map((label, i) => `<b class="${i === stepNo ? 'on' : i < stepNo ? 'done' : ''}">${label}</b>`).join('');
     const roundNo = fx.roundNo(state);
     $('b-round').hidden = !roundNo || stepNo === undefined;
     $('b-round').textContent = t('Round {n}', { n: roundNo });
@@ -390,7 +439,7 @@
     // Scenen tegnes bare på nytt når noe stort skjer, så animasjonene ikke starter om igjen.
     const runoffKey = state.inRunoff ? (state.candidateIds || []).join(',') : '';
     const photoKey = Object.keys(photos).sort().join(',');
-    const nextStageKey = JSON.stringify([phase, state.round, state.series, state.result, state.winner, runoffKey, state.killedIds, state.nightResult, state.night, phase === 'over' ? state.impostorIds : null, photoKey, phase === 'guess' ? state.guess.list : null, state.duel ? [state.duel.a, state.duel.b, state.duel.winnerId] : null]);
+    const nextStageKey = JSON.stringify([phase, state.round, state.series, state.result, state.winner, runoffKey, state.killedIds, state.nightResult, state.night, phase === 'over' ? state.impostorIds : null, photoKey, phase === 'guess' ? state.guess.list : null, state.quest, state.duel ? [state.duel.a, state.duel.b, state.duel.winnerId] : null]);
     if (nextStageKey !== stageKey) {
       stageKey = nextStageKey;
       $('stage').innerHTML = stageHtml(byId, killed);
@@ -433,7 +482,7 @@
     grid.innerHTML = tilesHtml();
 
     // Skjoldet og fellespotten nederst
-    const showPot = Boolean(state.pot) && ['ready', 'night', 'task', 'guess', 'voting', 'result'].includes(phase);
+    const showPot = Boolean(state.pot) && ['ready', 'night', 'task', 'quest', 'finale', 'guess', 'voting', 'result'].includes(phase);
     const shield = showPot ? fx.shieldHtml(state) : '';
     $('b-foot').hidden = !showPot;
     $('b-shield').innerHTML = shield;
@@ -450,7 +499,7 @@
     });
 
     // Musikk og lyder ved fasebytte (bare live, ikke når tavla åpnes midt i et spill).
-    snd.setMood({ lobby: 'day', ready: 'day', result: 'day', night: 'night', guess: 'vote', voting: 'vote', duel: 'vote', over: state.winner === 'crew' ? 'win' : 'lose' }[phase] || null);
+    snd.setMood({ lobby: 'day', ready: 'day', result: 'day', quest: 'day', finale: 'vote', night: 'night', guess: 'vote', voting: 'vote', duel: 'vote', over: state.winner === 'crew' ? 'win' : 'lose' }[phase] || null);
     if (effectsReady) {
       if (phase === 'lobby' && count > lastCount) snd.sfx('join');
       if (lastPhase === 'lobby' && phase === 'ready') snd.sfx('start');
@@ -462,6 +511,7 @@
     lastCount = count;
     effectsReady = true;
     if (stage) stage.update(state, photos);
+    fitGuess(); // scenen setter hvor mye plass dyrene tar
   }
 
   // Spillerne skal alltid få plass uten scrolling: prøv større fliser først og gå ned til kompakte rader.
@@ -481,6 +531,16 @@
   }
   // Oversikten i mistankerunden vises så stort som mulig, og mindre når mange er mistenkt.
   function fitGuess() {
+    const quest = $('stage').querySelector('.b-quest');
+    if (quest) {
+      const style = getComputedStyle($('stage'));
+      const room = $('stagewrap').clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      for (const size of ['', 'small', 'small tiny', 'small tiny line']) {
+        quest.className = `b-scene b-quest ${size}`;
+        if (quest.scrollHeight <= room) return;
+      }
+      return;
+    }
     const scene = $('stage').querySelector('.b-guess');
     if (!scene) return;
     for (const size of ['', 'small', 'small tiny', 'small tiny line']) {
@@ -503,7 +563,14 @@
 
   function tickNight() {
     const clock = $('clock');
-    if (!clock || !state || !['night', 'task', 'guess'].includes(state.phase)) return;
+    if (!clock || !state || !['night', 'task', 'guess', 'quest'].includes(state.phase)) return;
+    if (state.phase === 'quest') {
+      // Oppdraget går ikke videre av seg selv, så her trengs ingen ny henting når tiden er ute.
+      const rest = Math.max(0, Math.ceil((questEnd - Date.now()) / 1000));
+      clock.textContent = fx.clock(rest);
+      clock.classList.toggle('low', rest <= 10);
+      return;
+    }
     const left = Math.max(0, Math.ceil(((state.phase === 'night' ? nightEnd : taskEnd) - Date.now()) / 1000));
     clock.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
     clock.classList.toggle('low', left <= 10);

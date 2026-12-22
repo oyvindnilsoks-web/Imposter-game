@@ -40,6 +40,17 @@ const PUBLIC_FUNCTIONS = new Set([
   'imposter_get_state',
   'imposter_duel_move',
   'imposter_duel_random',
+  'imposter_set_mode',
+  'imposter_start_quest',
+  'imposter_quest_more_time',
+  'imposter_quest_step',
+  'imposter_finish_quest',
+  'imposter_quest_to_tasks',
+  'imposter_start_finale',
+  'imposter_close_finale',
+  'imposter_finale_vote',
+  'imposter_tempt_answer',
+  'imposter_allow_rejoin',
 ]);
 
 async function createLocalDatabase() {
@@ -56,7 +67,7 @@ async function createLocalDatabase() {
     const keys = Object.keys(args).filter((key) => /^p_[a-z_]+$/.test(key));
     const params = keys.map((key, index) => `${key} => $${index + 1}`).join(', ');
     // Lister (uuid[]) sendes som Postgres-array-tekst.
-    const values = keys.map((key) => (Array.isArray(args[key]) ? `{${args[key].join(',')}}` : args[key]));
+    const values = keys.map((key) => (Array.isArray(args[key]) ? `{${args[key].map(String).join(',')}}` : args[key]));
     const run = queue.then(() => db.query(`select ${name}(${params}) as result`, values));
     queue = run.catch(() => {});
     return run.then(({ rows }) => rows[0].result);

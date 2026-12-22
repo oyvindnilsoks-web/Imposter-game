@@ -73,7 +73,7 @@ alter table imposter_games add column if not exists series integer not null defa
 
 alter table imposter_games drop constraint if exists imposter_games_phase_check;
 alter table imposter_games add constraint imposter_games_phase_check
-  check (phase in ('lobby', 'ready', 'night', 'task', 'voting', 'result', 'over', 'ended'));
+  check (phase in ('lobby', 'ready', 'night', 'task', 'quest', 'guess', 'voting', 'finale', 'result', 'duel', 'over', 'ended'));
 
 -- What each impostor wants to kill tonight. Only the impostors can see this (through get_state).
 create table if not exists imposter_night_picks (
@@ -82,6 +82,8 @@ create table if not exists imposter_night_picks (
   target_id uuid not null references imposter_players (id) on delete cascade,
   primary key (game_code, impostor_id)
 );
+-- True when the impostor wants to tempt the player instead of killing.
+alter table imposter_night_picks add column if not exists tempt boolean not null default false;
 
 -- The team pot: crew and players who are out solve English tasks, and the pot unlocks help.
 alter table imposter_games add column if not exists pot integer not null default 0;
@@ -121,7 +123,7 @@ create table if not exists imposter_ghost_picks (
 alter table imposter_games add column if not exists duel jsonb;
 alter table imposter_games drop constraint if exists imposter_games_phase_check;
 alter table imposter_games add constraint imposter_games_phase_check
-  check (phase in ('lobby', 'ready', 'night', 'task', 'voting', 'result', 'duel', 'over', 'ended'));
+  check (phase in ('lobby', 'ready', 'night', 'task', 'quest', 'guess', 'voting', 'finale', 'result', 'duel', 'over', 'ended'));
 
 -- The fixed rhythm of a round: night, then the task round, then the vote. Both rounds have a timer.
 -- task_kind is the kind of task everybody gets in the task round, grade is the class level
@@ -175,7 +177,21 @@ alter table imposter_games add column if not exists guess_ends_at timestamptz;
 alter table imposter_players add column if not exists guess_id uuid;
 alter table imposter_games drop constraint if exists imposter_games_phase_check;
 alter table imposter_games add constraint imposter_games_phase_check
-  check (phase in ('lobby', 'ready', 'night', 'task', 'guess', 'voting', 'result', 'duel', 'over', 'ended'));
+  check (phase in ('lobby', 'ready', 'night', 'task', 'quest', 'guess', 'voting', 'finale', 'result', 'duel', 'over', 'ended'));
+-- The long game: practical missions that the teacher approves. A mission has the steps plan, run, judge and talk.
+-- Everybody can read this table, so the approvals are not in "quest" before the teacher shows the result.
+alter table imposter_games add column if not exists mode text not null default 'quick';
+alter table imposter_games drop constraint if exists imposter_games_mode_check;
+alter table imposter_games add constraint imposter_games_mode_check check (mode in ('quick', 'long'));
+alter table imposter_games add column if not exists quest jsonb;
+-- Until then a new device can take over this player, with the same name.
+alter table imposter_players add column if not exists rejoin_until timestamptz;
+-- The impostors can tempt a crew member to join them, instead of killing. 'asked' until the player has answered.
+alter table imposter_players add column if not exists tempt text;
+alter table imposter_players add column if not exists turned boolean not null default false;
+-- The finale of the long game: null before it starts, then how many wanted to end the game the last time they were asked.
+alter table imposter_games add column if not exists finale jsonb;
+alter table imposter_players add column if not exists end_vote boolean;
 alter table imposter_games add column if not exists freeze_until timestamptz;
 alter table imposter_players add column if not exists task_answers integer not null default 0;
 
@@ -305,6 +321,8 @@ $$;
 
 -- Who has won so far: 'crew' (no impostors left), 'duel' (one impostor against one crew member),
 -- 'impostors' (as many impostors as crew) or null (the game goes on).
+-- In the long game nobody is told that the last impostor is out: the game goes on until the finale ends it,
+-- or until two players are left. There is no duel.
 create or replace function imposter_outcome(p_code text)
 returns text
 language plpgsql
@@ -318,6 +336,12 @@ begin
   select count(*) filter (where not is_impostor), count(*) filter (where is_impostor)
     into v_crew, v_impostors
     from imposter_players where game_code = p_code and not eliminated;
+  if (select mode from imposter_games where code = p_code) = 'long' then
+    return case
+      when v_impostors > 0 and v_impostors >= v_crew then 'impostors'
+      when v_crew + v_impostors <= 2 then case when v_impostors > 0 then 'impostors' else 'crew' end
+      else null end;
+  end if;
   if v_impostors = 0 then
     return 'crew';
   elsif v_impostors = 1 and v_crew = 1 then
@@ -452,6 +476,8 @@ begin
            'round', v_game.round,
            'counts', v_counts,
            'eliminatedId', v_out,
+           -- Everybody gets to know the role of the player who was voted out.
+           'role', (select case when is_impostor then 'impostor' else 'crew' end from imposter_players where id = v_out),
            'tie', v_tie,
            'votesCast', v_cast,
            'runoffIds', to_jsonb(v_runoff),
@@ -483,6 +509,13 @@ as $$
 declare
   v_to uuid;
 begin
+  -- After a mission the host has given the shield. It is lost if that player goes out.
+  if (select quest from imposter_games where code = p_code) is not null then
+    update imposter_games
+       set shield_ready = shield_ready and exists (select 1 from imposter_players where game_code = p_code and has_shield and not eliminated)
+     where code = p_code;
+    return;
+  end if;
   if not (select shield_ready from imposter_games where code = p_code)
      or exists (select 1 from imposter_players where game_code = p_code and has_shield and not eliminated) then
     return;
@@ -510,7 +543,7 @@ begin
   if not found then
     raise exception 'Game not found. Check the code.';
   end if;
-  if v_game.phase <> 'voting' or not v_game.shield_ready then
+  if v_game.phase <> 'voting' or not v_game.shield_ready or v_game.quest is not null then
     raise exception 'There is no open vote.';
   end if;
   select id into v_me from imposter_players where game_code = v_game.code and secret = p_secret and not eliminated;
@@ -593,6 +626,15 @@ begin
    where game_code = v_game.code and secret = p_secret;
   if found then
     update imposter_players set last_seen = now() where id = v_player.id;
+    return jsonb_build_object('playerId', v_player.id, 'code', v_game.code);
+  end if;
+
+  -- The host has opened for a new device: it takes over the player, with the role and everything else.
+  update imposter_players set secret = p_secret, rejoin_until = null, last_seen = now()
+   where game_code = v_game.code and rejoin_until > now() and lower(name) = lower(imposter_normalize_name(p_name))
+  returning * into v_player;
+  if found then
+    update imposter_games set updated_at = now() where code = v_game.code;
     return jsonb_build_object('playerId', v_player.id, 'code', v_game.code);
   end if;
 
@@ -749,8 +791,11 @@ begin
     raise exception 'At least two players must be left to vote.';
   end if;
 
+  -- Too late to answer the impostors.
+  update imposter_players set tempt = 'no' where game_code = v_game.code and tempt = 'asked';
+
   -- Every fourth round there is a guess round between the tasks and the vote.
-  if v_game.phase = 'task' and v_game.night_no > 0 and v_game.night_no % 4 = 0 and v_game.runoff_ids is null then
+  if v_game.phase in ('task', 'quest') and v_game.night_no > 0 and v_game.night_no % 4 = 0 and v_game.runoff_ids is null then
     update imposter_players set guess_id = null where game_code = v_game.code;
     update imposter_games
        set phase = 'guess',
@@ -775,7 +820,7 @@ begin
          task_ends_at = null,
          task_kind = null,
          -- With a shield there are two votes on the phone, so it takes a little longer.
-         vote_ends_at = now() + interval '90 seconds' + case when shield_ready then interval '15 seconds' else interval '0' end,
+         vote_ends_at = now() + interval '90 seconds' + case when shield_ready and quest is null then interval '15 seconds' else interval '0' end,
          double_round = double_vote_ready,
          double_vote_ready = false,
          updated_at = now()
@@ -794,7 +839,8 @@ declare
   v_impostors integer;
   v_crew integer;
 begin
-  if v_game.phase not in ('ready', 'result', 'task', 'guess') then
+  if v_game.phase not in ('ready', 'result', 'task', 'guess')
+     and not (v_game.phase = 'quest' and v_game.quest ->> 'step' in ('plan', 'talk')) then
     raise exception 'You can''t start a vote now.';
   end if;
 
@@ -949,6 +995,70 @@ begin
 end;
 $$;
 
+-- Right answers the shield needs: two and a half for each player who is in (two in the long rounds, where the tasks
+-- are harder), and one for each who is out (they help too).
+-- Impostors count like everybody else, so the goal says nothing about roles.
+create or replace function imposter_shield_goal(p_code text)
+returns integer
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select (floor(case when g.task_category <> 'english' and g.grade in (0, 7, 8) then 2 else 2.5 end
+            * count(p.id) filter (where not p.eliminated)) + count(p.id) filter (where p.eliminated))::integer
+    from imposter_games g join imposter_players p on p.game_code = g.code
+   where g.code = p_code
+   group by g.code;
+$$;
+
+-- All the impostors who are in have picked, and more than half of them picked the same player (and the same thing to do).
+-- In the long game the night always lasts until the time is up or the host ends it. If not, a long night would tell
+-- the class that there are no impostors left.
+create or replace function imposter_night_agreed(p_code text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select (select mode from imposter_games where code = p_code) <> 'long'
+         and coalesce(sum(c), 0) >= a.n and coalesce(max(c), 0) * 2 > a.n
+    from (select count(*) as n from imposter_players where game_code = p_code and is_impostor and not eliminated) a
+    left join (select count(*) as c from imposter_night_picks where game_code = p_code group by target_id, tempt) x on true
+   group by a.n;
+$$;
+
+-- Picks the kind of tasks for the round and starts the clock.
+create or replace function imposter_open_tasks(p_code text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games;
+  v_category text;
+begin
+  select * into v_game from imposter_games where code = p_code;
+  -- The category of the round. Not the same as last time when the host has picked more than one.
+  select c into v_category from unnest(v_game.categories) c
+   order by (c is not distinct from v_game.task_category), random() limit 1;
+  update imposter_games
+     -- Level 2 of the pot gives the crew more time in every task round.
+     -- Riddles and maths for 7th and 8th grade take longer to read and solve, so those rounds are longer too.
+     set task_ends_at = now() + case when pot_level >= 2 then interval '90 seconds' else interval '75 seconds' end
+           + case when v_category <> 'english' and grade in (0, 7, 8) then interval '30 seconds' else interval '0' end,
+         task_category = v_category,
+         task_kind = (
+           select kind from imposter_tasks t
+            where t.category = v_category and (v_game.grade = 0 or v_game.grade = any(t.grades))
+            group by kind order by random() limit 1
+         )
+   where code = p_code;
+end;
+$$;
+
 -- Ends the night. The player most impostors picked is killed, but only when more than half of the
 -- impostors still in the game picked that same player. Otherwise nobody is killed.
 create or replace function imposter_close_night_internal(p_code text)
@@ -963,24 +1073,31 @@ declare
   v_target uuid;
   v_second uuid;
   v_back text;
-  v_category text;
   v_shielded boolean := false;
   v_holder uuid;
-  v_long boolean;
+  v_tempt boolean := false;
   r record;
 begin
   select * into v_game from imposter_games where code = p_code;
   select count(*) into v_alive
     from imposter_players where game_code = v_game.code and is_impostor and not eliminated;
 
-  select n.target_id into v_target
+  select n.target_id, n.tempt into v_target, v_tempt
     from imposter_night_picks n
     join imposter_players i on i.id = n.impostor_id and not i.eliminated
     join imposter_players t on t.id = n.target_id and not t.eliminated and not t.is_impostor
    where n.game_code = v_game.code
-   group by n.target_id
+   group by n.target_id, n.tempt
   having count(*) * 2 > v_alive
    limit 1;
+
+  -- The impostors tempt somebody: nobody is killed. Only that player gets to know it.
+  if v_tempt then
+    if imposter_can_tempt(v_game.code) then
+      update imposter_players set tempt = 'asked' where id = v_target;
+    end if;
+    v_target := null;
+  end if;
 
   -- The double kill card: the second most picked player dies too.
   if v_target is not null and v_game.double_kill_ready then
@@ -1012,37 +1129,28 @@ begin
     end loop;
   end if;
 
-  -- The category of the round. Not the same as last time when the host has picked more than one.
-  select c into v_category from unnest(v_game.categories) c
-   order by (c is not distinct from v_game.task_category), random() limit 1;
-  v_long := v_category <> 'english' and v_game.grade in (0, 7, 8);
-
-  v_back := 'task';
+  -- In the long game the host picks a mission first.
+  v_back := case when v_game.mode = 'long' then 'quest' else 'task' end;
   delete from imposter_night_picks where game_code = v_game.code;
   update imposter_players set current_task = null, task_answers = 0, sabotaged = false, shield_vote = null, has_shield = false where game_code = v_game.code;
 
   update imposter_games
      set phase = v_back,
          night_ends_at = null,
-         -- Level 2 of the pot gives the crew more time in every task round.
-         -- Riddles and maths for 7th and 8th grade take longer to read and solve, so those rounds are longer too.
-         task_ends_at = now() + case when pot_level >= 2 then interval '90 seconds' else interval '75 seconds' end
-           + case when v_long then interval '30 seconds' else interval '0' end,
          round_points = 0,
+         round_goal = 0,
          sabotages = '{}',
          freeze_until = null,
-         task_category = v_category,
-         task_kind = (
-           select kind from imposter_tasks t
-            where t.category = v_category and (v_game.grade = 0 or v_game.grade = any(t.grades))
-            group by kind order by random() limit 1
-         ),
+         quest = case when v_back = 'quest' then jsonb_build_object('step', 'plan') else null end,
          night_result = jsonb_build_object('night', v_game.night_no, 'killedId', v_target, 'killedId2', v_second, 'shielded', v_shielded),
          -- A shield lasts for one night. The crew earns a new one in the task round.
          shield_ready = false,
-         double_kill_ready = false,
+         double_kill_ready = double_kill_ready and coalesce(v_tempt, false),
          updated_at = now()
    where code = v_game.code;
+  if v_back = 'task' then
+    perform imposter_open_tasks(v_game.code);
+  end if;
 
   if v_target is not null then
     perform imposter_kill_internal(v_game.code, v_target, v_back);
@@ -1051,14 +1159,10 @@ begin
     perform imposter_kill_internal(v_game.code, v_second, v_back);
   end if;
 
-  -- Two and a half right answers for each player who is in (two in the long rounds, where the tasks are harder),
-  -- and one for each who is out (they help too), counted after the kill.
-  -- Impostors count like everybody else, so the goal says nothing about roles.
-  update imposter_games
-     set round_goal = (
-           select floor(case when v_long then 2 else 2.5 end * count(*) filter (where not eliminated)) + count(*) filter (where eliminated)
-             from imposter_players where game_code = v_game.code)
-   where code = v_game.code;
+  -- Counted after the kill.
+  if v_back = 'task' then
+    update imposter_games set round_goal = imposter_shield_goal(v_game.code) where code = v_game.code;
+  end if;
 end;
 $$;
 
@@ -1074,7 +1178,7 @@ declare
   v_impostors integer;
   v_crew integer;
 begin
-  if v_game.phase not in ('ready', 'result') then
+  if v_game.phase not in ('ready', 'result') or v_game.finale is not null then
     raise exception 'You can''t start the night now.';
   end if;
 
@@ -1089,6 +1193,7 @@ begin
   end if;
 
   delete from imposter_night_picks where game_code = v_game.code;
+  update imposter_players set tempt = null where game_code = v_game.code;
   update imposter_games
      set phase = 'night',
          night_no = night_no + 1,
@@ -1102,8 +1207,27 @@ end;
 $$;
 
 -- Impostor: say who you want to kill tonight. You can change it until the night ends.
+-- The impostors can tempt a crew member when one of them has been voted out and has not been replaced.
+-- Not when it would end the game at once.
+create or replace function imposter_can_tempt(p_code text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select g.mode = 'long' and g.finale is null
+         and count(*) filter (where p.is_impostor and p.eliminated) > count(*) filter (where p.turned)
+         and count(*) filter (where p.is_impostor and not p.eliminated) between 1
+             and count(*) filter (where not p.is_impostor and not p.eliminated) - 3
+    from imposter_games g join imposter_players p on p.game_code = g.code
+   where g.code = p_code
+   group by g.code;
+$$;
+
 -- The night ends early when more than half of the impostors have picked the same player.
-create or replace function imposter_night_pick(p_code text, p_secret text, p_target uuid)
+drop function if exists imposter_night_pick(text, text, uuid);
+create or replace function imposter_night_pick(p_code text, p_secret text, p_target uuid, p_tempt boolean default false)
 returns void
 language plpgsql
 security definer
@@ -1113,9 +1237,6 @@ declare
   v_game imposter_games;
   v_me imposter_players;
   v_target imposter_players;
-  v_alive integer;
-  v_picked integer;
-  v_top integer;
 begin
   select * into v_game from imposter_games where code = upper(btrim(p_code)) for update;
   if not found then
@@ -1135,18 +1256,17 @@ begin
     raise exception 'Invalid choice.';
   end if;
 
-  insert into imposter_night_picks (game_code, impostor_id, target_id)
-  values (v_game.code, v_me.id, v_target.id)
-  on conflict (game_code, impostor_id) do update set target_id = excluded.target_id;
+  -- A player the class knows is crew can not change sides: the board says so.
+  if p_tempt and (not imposter_can_tempt(v_game.code) or v_target.id = any(coalesce(v_game.clue_ids, '{}'))) then
+    raise exception 'You can''t tempt this player now.';
+  end if;
 
-  select count(*) into v_alive
-    from imposter_players where game_code = v_game.code and is_impostor and not eliminated;
-  select count(*), coalesce(max(c), 0) into v_picked, v_top from (
-    select count(*) as c from imposter_night_picks where game_code = v_game.code group by target_id
-  ) x;
+  insert into imposter_night_picks (game_code, impostor_id, target_id, tempt)
+  values (v_game.code, v_me.id, v_target.id, coalesce(p_tempt, false))
+  on conflict (game_code, impostor_id) do update set target_id = excluded.target_id, tempt = excluded.tempt;
 
   -- Everyone has chosen and most agree: no reason to wait.
-  if (select count(*) from imposter_night_picks where game_code = v_game.code) >= v_alive and v_top * 2 > v_alive then
+  if imposter_night_agreed(v_game.code) then
     perform imposter_close_night_internal(v_game.code);
   else
     update imposter_games set updated_at = now() where code = v_game.code;
@@ -1272,13 +1392,16 @@ begin
   update imposter_players
      set eliminated = false, is_impostor = false, current_task = null,
          eliminated_at = null, mission = null, card = null, missions_done = 0,
-         role_seen_at = null, out_rank = null, comeback_points = 0, comeback_used = false, sabotaged = false, shield_vote = null, has_shield = false, guess_id = null
+         role_seen_at = null, out_rank = null, comeback_points = 0, comeback_used = false, sabotaged = false, shield_vote = null, has_shield = false, guess_id = null, rejoin_until = null,
+         tempt = null, turned = false, end_vote = null
    where game_code = v_game.code;
   delete from imposter_ghost_picks where game_code = v_game.code;
   delete from imposter_duel_moves where game_code = v_game.code;
   update imposter_games
      set phase = 'lobby',
          duel = null,
+         quest = null,
+         finale = null,
          round = 0,
          result = null,
          winner = null,
@@ -1308,9 +1431,12 @@ begin
 end;
 $$;
 
--- Host: remove a player from the lobby (for example someone who joined twice, or with a name that
--- does not belong). Only possible before the game starts. The player is sent back to the join page.
-create or replace function imposter_remove_player(p_code text, p_host_secret text, p_player uuid)
+-- ---------------------------------------------------------------------------
+-- The long game: practical missions. The host moves every step, so the class can take a break at any time.
+-- ---------------------------------------------------------------------------
+
+-- Host: quick game (tasks on the phones) or long game (practical missions).
+create or replace function imposter_set_mode(p_code text, p_host_secret text, p_mode text)
 returns void
 language plpgsql
 security definer
@@ -1320,13 +1446,414 @@ declare
   v_game imposter_games := imposter_lock_host_game(p_code, p_host_secret);
 begin
   if v_game.phase <> 'lobby' then
-    raise exception 'You can only remove players in the lobby.';
+    raise exception 'The game has already started.';
   end if;
-  delete from imposter_players where id = p_player and game_code = v_game.code;
+  if p_mode is null or p_mode not in ('quick', 'long') then
+    raise exception 'Invalid choice.';
+  end if;
+  update imposter_games set mode = p_mode, updated_at = now() where code = v_game.code;
+end;
+$$;
+
+-- Host: start a mission. The whole class does it together: the crew want it to work, the impostors may not.
+create or replace function imposter_start_quest(
+  p_code text, p_host_secret text, p_title text, p_text text, p_done text, p_minutes integer
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games := imposter_lock_host_game(p_code, p_host_secret);
+  v_title text := left(btrim(coalesce(p_title, '')), 80);
+begin
+  if v_game.phase <> 'quest' or v_game.quest ->> 'step' <> 'plan' then
+    raise exception 'You can''t start a mission now.';
+  end if;
+  if v_title = '' then
+    raise exception 'Give the mission a name.';
+  end if;
+  if p_minutes is null or p_minutes not between 1 and 180 then
+    raise exception 'Pick a time from 1 to 180 minutes.';
+  end if;
+
+  update imposter_games
+     set quest = jsonb_build_object(
+           'step', 'run',
+           'title', v_title,
+           'text', left(btrim(coalesce(p_text, '')), 800),
+           'done', left(btrim(coalesce(p_done, '')), 300),
+           -- Level 2 of the pot gives one minute extra.
+           'endsAt', now() + make_interval(mins => p_minutes + case when pot_level >= 2 then 1 else 0 end)
+         ),
+         updated_at = now()
+   where code = v_game.code;
+end;
+$$;
+
+-- Host: more time for the mission. Counts from now if the time is up.
+create or replace function imposter_quest_more_time(p_code text, p_host_secret text, p_minutes integer)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games := imposter_lock_host_game(p_code, p_host_secret);
+begin
+  if v_game.phase <> 'quest' or v_game.quest ->> 'step' <> 'run' or p_minutes is null or p_minutes not between 1 and 60 then
+    raise exception 'Invalid choice.';
+  end if;
+  update imposter_games
+     set quest = quest || jsonb_build_object('endsAt', greatest((quest ->> 'endsAt')::timestamptz, now()) + make_interval(mins => p_minutes)),
+         updated_at = now()
+   where code = v_game.code;
+end;
+$$;
+
+-- Host: stop the mission and judge it, or go back to it.
+create or replace function imposter_quest_step(p_code text, p_host_secret text, p_step text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games := imposter_lock_host_game(p_code, p_host_secret);
+begin
+  if v_game.phase <> 'quest' or (v_game.quest ->> 'step', p_step) not in (('run', 'judge'), ('judge', 'run')) then
+    raise exception 'Invalid choice.';
+  end if;
+  update imposter_games set quest = quest || jsonb_build_object('step', p_step), updated_at = now() where code = v_game.code;
+end;
+$$;
+
+-- Host: show if the mission is approved. It gives two points to the pot for each player who is still in.
+-- The host can also give one player the shield. Only that player gets to know it.
+create or replace function imposter_finish_quest(p_code text, p_host_secret text, p_approved boolean, p_shield uuid default null)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games := imposter_lock_host_game(p_code, p_host_secret);
+  v_points integer := 0;
+begin
+  if v_game.phase <> 'quest' or v_game.quest ->> 'step' <> 'judge' then
+    raise exception 'Invalid choice.';
+  end if;
+  if p_approved is null then
+    raise exception 'Approve or reject the mission first.';
+  end if;
+  if p_shield is not null and (not p_approved or not exists (
+    select 1 from imposter_players where id = p_shield and game_code = v_game.code and not eliminated
+  )) then
+    raise exception 'Invalid choice.';
+  end if;
+
+  if p_approved then
+    select 2 * count(*) into v_points from imposter_players where game_code = v_game.code and not eliminated;
+  end if;
+  update imposter_players set has_shield = (id is not distinct from p_shield) where game_code = v_game.code;
+  update imposter_games
+     set quest = quest || jsonb_build_object('step', 'talk', 'approved', p_approved, 'points', v_points),
+         round_points = case when p_approved then 1 else 0 end,
+         round_goal = 1,
+         shield_ready = p_shield is not null,
+         updated_at = now()
+   where code = v_game.code;
+  perform imposter_add_to_pot(v_game.code, v_points);
+end;
+$$;
+
+-- Host: tasks on the phones this round, instead of a mission.
+create or replace function imposter_quest_to_tasks(p_code text, p_host_secret text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games := imposter_lock_host_game(p_code, p_host_secret);
+begin
+  if v_game.phase <> 'quest' or v_game.quest ->> 'step' <> 'plan' then
+    raise exception 'Invalid choice.';
+  end if;
+  update imposter_players set tempt = 'no' where game_code = v_game.code and tempt = 'asked';
+  update imposter_games
+     set phase = 'task', quest = null, round_goal = imposter_shield_goal(v_game.code), updated_at = now()
+   where code = v_game.code;
+  perform imposter_open_tasks(v_game.code);
+end;
+$$;
+
+-- Player: answer the impostors. Only the player who was asked can do it, and only before the talk is over.
+create or replace function imposter_tempt_answer(p_code text, p_secret text, p_yes boolean)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games;
+  v_me imposter_players;
+begin
+  select * into v_game from imposter_games where code = upper(btrim(p_code)) for update;
+  if not found then
+    raise exception 'Game not found. Check the code.';
+  end if;
+  select * into v_me from imposter_players where game_code = v_game.code and secret = p_secret;
+  if not found or v_game.phase <> 'quest' or v_me.eliminated or v_me.tempt is distinct from 'asked' or p_yes is null
+     or (p_yes and not imposter_can_tempt(v_game.code)) then
+    raise exception 'You cannot do that now.';
+  end if;
+  update imposter_players
+     set tempt = case when p_yes then 'yes' else 'no' end,
+         is_impostor = p_yes,
+         turned = p_yes,
+         mission = case when p_yes then imposter_new_mission() else mission end
+   where id = v_me.id;
+  update imposter_games set updated_at = now() where code = v_game.code;
+end;
+$$;
+
+-- The finale. Everybody who is left says "end the game" or "vote one more out". They must all agree to end it.
+-- Then the impostors win if at least one of them is left. If not, there is a new vote, and the finale starts again.
+create or replace function imposter_start_finale(p_code text, p_host_secret text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games := imposter_lock_host_game(p_code, p_host_secret);
+begin
+  if v_game.mode <> 'long' or not (v_game.phase = 'result' or (v_game.phase = 'quest' and v_game.quest ->> 'step' in ('plan', 'talk'))) then
+    raise exception 'You can''t start the finale now.';
+  end if;
+  update imposter_players
+     set end_vote = null, tempt = case when tempt = 'asked' then 'no' else tempt end
+   where game_code = v_game.code;
+  update imposter_games
+     set phase = 'finale',
+         finale = coalesce(finale, '{}'::jsonb),
+         runoff_ids = null,
+         killed_ids = null,
+         night_result = null,
+         vote_count = 0,
+         updated_at = now()
+   where code = v_game.code;
+end;
+$$;
+
+create or replace function imposter_close_finale_internal(p_code text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_end integer;
+  v_again integer;
+begin
+  select count(*) filter (where end_vote), count(*) filter (where not end_vote) into v_end, v_again
+    from imposter_players where game_code = p_code and not eliminated;
+  update imposter_games set finale = jsonb_build_object('end', v_end, 'again', v_again), updated_at = now() where code = p_code;
+  if v_end > 0 and v_again = 0 then
+    update imposter_games
+       set phase = 'over',
+           winner = case when exists (
+             select 1 from imposter_players where game_code = p_code and is_impostor and not eliminated
+           ) then 'impostors' else 'crew' end
+     where code = p_code;
+  else
+    perform imposter_start_vote_internal(p_code);
+  end if;
+end;
+$$;
+
+-- Player: end the game, or vote one more out. Closes by itself when everybody has answered.
+create or replace function imposter_finale_vote(p_code text, p_secret text, p_end boolean)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games;
+  v_me imposter_players;
+begin
+  select * into v_game from imposter_games where code = upper(btrim(p_code)) for update;
+  if not found then
+    raise exception 'Game not found. Check the code.';
+  end if;
+  if v_game.phase <> 'finale' then
+    raise exception 'There is no open vote.';
+  end if;
+  select * into v_me from imposter_players where game_code = v_game.code and secret = p_secret and not eliminated;
+  if not found then
+    raise exception 'You are not in this vote.';
+  end if;
+  if v_me.end_vote is not null then
+    raise exception 'You have already voted.';
+  end if;
+  if p_end is null then
+    raise exception 'Invalid choice.';
+  end if;
+  update imposter_players set end_vote = p_end where id = v_me.id;
+  if exists (select 1 from imposter_players where game_code = v_game.code and not eliminated and end_vote is null) then
+    update imposter_games
+       set vote_count = (select count(*) from imposter_players where game_code = v_game.code and not eliminated and end_vote is not null),
+           updated_at = now()
+     where code = v_game.code;
+  else
+    perform imposter_close_finale_internal(v_game.code);
+  end if;
+end;
+$$;
+
+-- Host: close it now (when a phone is missing). Those who have not answered do not count.
+create or replace function imposter_close_finale(p_code text, p_host_secret text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games := imposter_lock_host_game(p_code, p_host_secret);
+begin
+  if v_game.phase <> 'finale' then
+    raise exception 'There is no open vote.';
+  end if;
+  perform imposter_close_finale_internal(v_game.code);
+end;
+$$;
+
+-- Host: a new device can take over this player for five minutes (a phone without battery, for example).
+create or replace function imposter_allow_rejoin(p_code text, p_host_secret text, p_player uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games := imposter_lock_host_game(p_code, p_host_secret);
+begin
+  update imposter_players set rejoin_until = now() + interval '5 minutes' where id = p_player and game_code = v_game.code;
   if not found then
     raise exception 'Invalid choice.';
   end if;
   update imposter_games set updated_at = now() where code = v_game.code;
+end;
+$$;
+
+-- Host: remove a player, for example when a device is in trouble, or when someone joined twice.
+-- The player is deleted, and the round goes on without waiting for them. It says nothing about their role.
+-- Players who are out stay: nobody waits for them, and the result on the board may be about them.
+create or replace function imposter_remove_player(p_code text, p_host_secret text, p_player uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game imposter_games := imposter_lock_host_game(p_code, p_host_secret);
+  v_winner text;
+  v_lost_votes integer;
+  v_votes integer;
+  v_active integer;
+begin
+  if v_game.phase in ('over', 'ended') then
+    raise exception 'The game is over.';
+  end if;
+  if not exists (select 1 from imposter_players where id = p_player and game_code = v_game.code and not eliminated) then
+    raise exception 'Invalid choice.';
+  end if;
+
+  select count(*) into v_lost_votes
+    from imposter_votes where game_code = v_game.code and round = v_game.round and target_id = p_player;
+  -- Votes, night picks and answers by or for the player go with them, so those who picked the player can pick again.
+  delete from imposter_players where id = p_player;
+  update imposter_players set guess_id = null where game_code = v_game.code and guess_id = p_player;
+  update imposter_players set shield_vote = null where game_code = v_game.code and shield_vote = p_player;
+
+  update imposter_games
+     set clue_ids = nullif(array_remove(clue_ids, p_player), '{}'),
+         -- The group had at least one impostor. That may not be true any more, so the clue is taken away.
+         detective_ids = case when p_player = any(detective_ids) then null else detective_ids end,
+         runoff_ids = case when cardinality(array_remove(runoff_ids, p_player)) < 2 then null else array_remove(runoff_ids, p_player) end,
+         updated_at = now()
+   where code = v_game.code;
+
+  -- Before the first round the host can still pick new impostors, so nobody wins yet.
+  if v_game.phase in ('lobby', 'ready') then
+    return;
+  end if;
+
+  v_winner := imposter_outcome(v_game.code);
+  if v_winner = 'duel' then
+    if v_game.phase <> 'duel' then
+      perform imposter_start_duel(v_game.code);
+    end if;
+    return;
+  elsif v_winner is not null then
+    delete from imposter_duel_moves where game_code = v_game.code;
+    update imposter_games set phase = 'over', winner = v_winner, duel = null where code = v_game.code;
+    return;
+  end if;
+
+  if v_game.phase = 'night' then
+    perform imposter_give_shield(v_game.code);
+    if imposter_night_agreed(v_game.code) then
+      perform imposter_close_night_internal(v_game.code);
+    end if;
+  elsif v_game.phase = 'task' then
+    -- One player less to help, so the shield needs fewer answers.
+    update imposter_games
+       set round_goal = least(round_goal, imposter_shield_goal(v_game.code))
+     where code = v_game.code;
+    update imposter_games
+       set shield_ready = shield_ready or round_points >= round_goal
+     where code = v_game.code and round_goal > 0;
+  elsif v_game.phase = 'guess' then
+    update imposter_games
+       set vote_count = (select count(*) from imposter_players where game_code = v_game.code and guess_id is not null),
+           guess_ends_at = case when imposter_guess_done(v_game.code) then least(guess_ends_at, now()) else guess_ends_at end
+     where code = v_game.code;
+  elsif v_game.phase = 'voting' then
+    -- A runoff with one player left is a normal vote.
+    if cardinality(array_remove(v_game.candidate_ids, p_player)) < 2 then
+      update imposter_games set candidate_ids = null, in_runoff = false where code = v_game.code;
+    else
+      update imposter_games set candidate_ids = array_remove(candidate_ids, p_player) where code = v_game.code;
+    end if;
+    select count(*) into v_votes
+      from imposter_votes where game_code = v_game.code and round = v_game.round;
+    select count(*) into v_active
+      from imposter_players where game_code = v_game.code and not eliminated;
+    if v_votes >= v_active then
+      perform imposter_close_vote_internal(v_game.code);
+    else
+      -- Those who voted for the player get time to vote again.
+      update imposter_games
+         set vote_count = v_votes,
+             vote_ends_at = case when v_lost_votes > 0 then greatest(vote_ends_at, now() + interval '30 seconds') else vote_ends_at end
+       where code = v_game.code;
+    end if;
+  elsif v_game.phase = 'finale' then
+    update imposter_games
+       set vote_count = (select count(*) from imposter_players where game_code = v_game.code and not eliminated and end_vote is not null)
+     where code = v_game.code;
+    if not exists (select 1 from imposter_players where game_code = v_game.code and not eliminated and end_vote is null) then
+      perform imposter_close_finale_internal(v_game.code);
+    end if;
+  elsif v_game.phase = 'quest' then
+    perform imposter_give_shield(v_game.code);
+  elsif v_game.phase = 'result' and (select runoff_ids from imposter_games where code = v_game.code) is null then
+    perform imposter_give_shield(v_game.code);
+  end if;
 end;
 $$;
 
@@ -1449,7 +1976,7 @@ language sql
 immutable
 as $$
   select case
-    when p_eliminated then p_phase in ('ready', 'night', 'task', 'guess', 'voting', 'result')
+    when p_eliminated then p_phase in ('ready', 'night', 'task', 'quest', 'guess', 'voting', 'finale', 'result')
     else p_phase = 'task'
   end;
 $$;
@@ -1466,11 +1993,12 @@ as $$
     ceil(5.0 * p_players)::integer,
     ceil(7.0 * p_players)::integer,
     ceil(9.0 * p_players)::integer,
-    ceil(12.0 * p_players)::integer
+    -- The detective is meant to be very hard to reach: a player gives 4 points in a round at most.
+    ceil(16.0 * p_players)::integer
   ];
 $$;
 
--- What each level of the pot gives: 1 clue, 2 extra time, 3 detective, 4 revive, 5 vote reveal, 6 double vote.
+-- What each level of the pot gives: 1 clue, 2 extra time, 3 revive, 4 vote reveal, 5 double vote, 6 detective.
 create or replace function imposter_unlock_level(p_code text, p_level integer)
 returns void
 language plpgsql
@@ -1498,6 +2026,11 @@ begin
     end if;
   -- Level 2 (extra time) needs nothing here: imposter_close_night_internal reads pot_level.
   elsif p_level = 3 then
+    update imposter_games set revive_charges = revive_charges + 1 where code = p_code;
+    perform imposter_try_revive(p_code);
+  elsif p_level = 5 then
+    update imposter_games set double_vote_ready = true where code = p_code;
+  elsif p_level = 6 then
     -- Detective: a group of about 20 percent of the players, with at least one impostor in it.
     select count(*), count(*) filter (where not eliminated) into v_total, v_alive
       from imposter_players where game_code = p_code;
@@ -1505,6 +2038,10 @@ begin
     select id into v_impostor from imposter_players
      where game_code = p_code and is_impostor and not eliminated
      order by random() limit 1;
+    if v_impostor is null and v_game.mode = 'long' then
+      -- All the impostors are out, but nobody is told. In the long game the text only says to look closer at the group.
+      select id into v_impostor from imposter_players where game_code = p_code and not eliminated order by random() limit 1;
+    end if;
     if v_impostor is not null then
       select coalesce(array_agg(id), '{}') into v_group from (
         select id from imposter_players
@@ -1513,14 +2050,38 @@ begin
       ) others;
       update imposter_games set detective_ids = v_group || v_impostor where code = p_code;
     end if;
-  elsif p_level = 4 then
-    update imposter_games set revive_charges = revive_charges + 1 where code = p_code;
-    perform imposter_try_revive(p_code);
-  elsif p_level = 6 then
-    update imposter_games set double_vote_ready = true where code = p_code;
   end if;
 end;
 $$;
+
+-- Points to the pot. Every level the pot passes is unlocked, one at a time.
+create or replace function imposter_add_to_pot(p_code text, p_points integer)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_pot integer;
+  v_level integer;
+  v_goals integer[];
+begin
+  select pot + p_points, pot_level into v_pot, v_level from imposter_games where code = p_code;
+  v_goals := imposter_pot_goals((select count(*) from imposter_players where game_code = p_code)::integer);
+  while v_level < 6 and v_pot >= v_goals[v_level + 1] loop
+    v_level := v_level + 1;
+    perform imposter_unlock_level(p_code, v_level);
+  end loop;
+  update imposter_games set pot = v_pot, pot_level = v_level, updated_at = now() where code = p_code;
+end;
+$$;
+
+-- Right answers a player who is out needs to come back. More in the long game, where there is much more time.
+create or replace function imposter_comeback_goal(p_mode text)
+returns integer
+language sql
+immutable
+as $$ select case when p_mode = 'long' then 40 else 20 end; $$;
 
 -- A new secret mission for an impostor.
 create or replace function imposter_new_mission()
@@ -1747,9 +2308,6 @@ declare
   v_capped boolean := false;
   v_comeback boolean;
   v_points integer;
-  v_goals integer[];
-  v_pot integer;
-  v_level integer;
 begin
   select * into v_game from imposter_games where code = upper(btrim(p_code)) for update;
   if not found then
@@ -1794,7 +2352,7 @@ begin
   if v_comeback and v_correct then
     v_points := v_me.comeback_points + 1;
     update imposter_players set comeback_points = v_points where id = v_me.id;
-    if v_points >= 20 then
+    if v_points >= imposter_comeback_goal(v_game.mode) then
       update imposter_players set comeback_used = true where id = v_me.id;
       perform imposter_revive_internal(v_game.code, v_me.id);
     end if;
@@ -1810,24 +2368,15 @@ begin
   end if;
 
   if v_counted then
-    v_pot := v_game.pot + 1;
-    v_level := v_game.pot_level;
-    v_goals := imposter_pot_goals((select count(*) from imposter_players where game_code = v_game.code)::integer);
-    while v_level < 6 and v_pot >= v_goals[v_level + 1] loop
-      v_level := v_level + 1;
-      perform imposter_unlock_level(v_game.code, v_level);
-    end loop;
-    update imposter_games
-       set pot = v_pot, pot_level = v_level, updated_at = now()
-     where code = v_game.code;
+    perform imposter_add_to_pot(v_game.code, 1);
   end if;
 
   return jsonb_build_object('correct', v_correct, 'answer', v_task.answer, 'answerNo', v_task.answer_no, 'capped', v_capped and not v_me.is_impostor);
 end;
 $$;
 
--- Player: see your role (and your team, if you are an impostor). You can look as often as you like
--- once the roles are saved.
+-- Player: see your role (and your team, if you are an impostor). Only from the roles are saved until the first night,
+-- so nobody can show their role to the others during the game. After that it only tells who has the shield.
 create or replace function imposter_see_role(p_code text, p_secret text)
 returns jsonb
 language plpgsql
@@ -1853,6 +2402,12 @@ begin
   if v_game.phase = 'lobby' then
     raise exception 'The roles are not ready yet.';
   end if;
+  if v_game.phase <> 'ready' then
+    if v_game.phase not in ('result', 'night') then
+      raise exception 'The role is only shown before the first round.';
+    end if;
+    return jsonb_build_object('role', null, 'mates', null, 'shield', v_game.shield_ready and v_me.has_shield);
+  end if;
   if v_me.role_seen_at is null then
     update imposter_players set role_seen_at = now() where id = v_me.id;
   end if;
@@ -1860,9 +2415,7 @@ begin
     select coalesce(jsonb_agg(id order by joined_at, id), '[]'::jsonb) into v_mates
       from imposter_players where game_code = v_game.code and is_impostor and id <> v_me.id;
   end if;
-  return jsonb_build_object('role', case when v_me.is_impostor then 'impostor' else 'crew' end, 'mates', v_mates,
-    -- Only told to the player who has it.
-    'shield', coalesce(v_game.phase in ('result', 'night') and v_game.shield_ready and v_me.has_shield, false));
+  return jsonb_build_object('role', case when v_me.is_impostor then 'impostor' else 'crew' end, 'mates', v_mates, 'shield', false);
 end;
 $$;
 
@@ -1882,7 +2435,7 @@ begin
   if not found then
     raise exception 'Game not found. Check the code.';
   end if;
-  if v_game.phase not in ('ready', 'night', 'guess', 'voting', 'result') then
+  if v_game.phase not in ('ready', 'night', 'quest', 'guess', 'voting', 'finale', 'result') then
     raise exception 'You can not pick now.';
   end if;
   select * into v_me from imposter_players where game_code = v_game.code and secret = p_secret;
@@ -2006,10 +2559,10 @@ begin
     select * into v_my_row from imposter_players where id = v_me;
     -- Coming back: the first two crew members who go out can earn their way back with 20 points.
     if v_my_row.eliminated and v_my_row.out_rank is not null and not v_my_row.is_impostor and not v_my_row.comeback_used then
-      v_comeback := jsonb_build_object('points', v_my_row.comeback_points, 'goal', 20);
+      v_comeback := jsonb_build_object('points', v_my_row.comeback_points, 'goal', imposter_comeback_goal(v_game.mode));
     end if;
     -- The table of the players who are out. Nobody else sees it.
-    if v_my_row.eliminated and v_game.phase in ('ready', 'night', 'task', 'guess', 'voting', 'result', 'duel') then
+    if v_my_row.eliminated and v_game.phase in ('ready', 'night', 'task', 'quest', 'guess', 'voting', 'finale', 'result', 'duel') then
       select jsonb_build_object(
                'counts', coalesce((
                  select jsonb_object_agg(target_id::text, c) from (
@@ -2031,8 +2584,8 @@ begin
     select mission, card into v_mission, v_card from imposter_players where id = v_me;
   end if;
 
-  -- Vote reveal (level 5): who voted for whom in the round that just ended.
-  if v_game.pot_level >= 5 and v_game.phase in ('result', 'over') and v_game.result is not null then
+  -- Vote reveal (level 4): who voted for whom in the round that just ended.
+  if v_game.pot_level >= 4 and v_game.phase in ('result', 'over') and v_game.result is not null then
     select coalesce(jsonb_agg(jsonb_build_object('voterId', voter_id, 'targetId', target_id)), '[]'::jsonb)
       into v_vote_list from imposter_votes where game_code = v_game.code and round = v_game.round;
   end if;
@@ -2063,6 +2616,10 @@ begin
              'name', name,
              'avatar', avatar,
              'eliminated', eliminated,
+             -- The role is open to everybody when the player is out.
+             'role', case when not eliminated then null when is_impostor then 'impostor' else 'crew' end,
+             -- Only the host sees that a new device can take over.
+             'rejoin', case when v_is_host then coalesce(rejoin_until > now(), false) else null end,
              'connected', last_seen > now() - interval '15 seconds',
              -- Open to everybody, and the same for every role: how many tasks, and if one is open.
              'taskCount', case when v_game.phase = 'task' then task_answers else null end,
@@ -2070,7 +2627,8 @@ begin
              -- Who has voted, never for whom.
              'voted', case when v_game.phase = 'voting' then exists (
                select 1 from imposter_votes v where v.game_code = imposter_players.game_code and v.round = v_game.round and v.voter_id = imposter_players.id
-             ) when v_game.phase = 'guess' then guess_id is not null else null end
+             ) when v_game.phase = 'guess' then guess_id is not null
+             when v_game.phase = 'finale' then end_vote is not null else null end
            ) order by joined_at, id
          ), '[]'::jsonb)
     into v_players
@@ -2082,6 +2640,8 @@ begin
     from imposter_votes where game_code = v_game.code and round = v_game.round;
   if v_game.phase = 'guess' then
     select count(*) into v_votes from imposter_players where game_code = v_game.code and not eliminated and guess_id is not null;
+  elsif v_game.phase = 'finale' then
+    select count(*) into v_votes from imposter_players where game_code = v_game.code and not eliminated and end_vote is not null;
   end if;
 
   return jsonb_build_object(
@@ -2116,10 +2676,12 @@ begin
       'doubleVote', v_game.double_vote_ready
     ) end,
     -- The shield of this round: how far the crew has come, and if the shield is ready for tonight.
-    'shield', case when v_game.round_goal > 0 and v_game.phase in ('task', 'guess', 'voting', 'result', 'night') then jsonb_build_object(
+    'shield', case when v_game.round_goal > 0 and v_game.phase in ('task', 'quest', 'guess', 'voting', 'result', 'night') then jsonb_build_object(
       'points', least(v_game.round_points, v_game.round_goal),
       'goal', v_game.round_goal,
       'ready', v_game.shield_ready,
+      -- After a mission: one point if it was approved.
+      'quest', v_game.quest is not null,
       -- That somebody has it, never who.
       'given', v_game.shield_ready and exists (select 1 from imposter_players where game_code = v_game.code and has_shield)
     ) else null end,
@@ -2133,7 +2695,7 @@ begin
           from imposter_players where game_code = v_game.code and not eliminated and guess_id is not null
       ) else null end
     ) else null end,
-    'shieldOpen', v_game.phase = 'voting' and v_game.shield_ready and exists (
+    'shieldOpen', v_game.phase = 'voting' and v_game.shield_ready and v_game.quest is null and exists (
       select 1 from imposter_players where id = v_me and not eliminated and shield_vote is null
     ),
     'detectiveIds', to_jsonb(v_game.detective_ids),
@@ -2142,7 +2704,7 @@ begin
     'mission', v_mission,
     'card', v_card,
     'canSeeRole', case when v_me is null or not v_roles_set then false
-      else v_game.phase <> 'lobby'
+      else v_game.phase = 'ready'
     end,
     'comeback', v_comeback,
     'ghost', v_ghost,
@@ -2154,7 +2716,7 @@ begin
     'night', v_night,
     'roundNo', v_game.night_no,
     'nightPicks', v_picks,
-    'nightResult', case when v_game.phase in ('ready', 'task', 'result') then v_game.night_result else null end,
+    'nightResult', case when v_game.phase in ('ready', 'task', 'quest', 'result') then v_game.night_result else null end,
     'task', case when v_game.phase = 'task' then jsonb_build_object(
       'endsIn', greatest(0, ceil(extract(epoch from (v_game.task_ends_at - now())))::integer),
       'night', v_game.night_no,
@@ -2171,6 +2733,22 @@ begin
     'grade', v_game.grade,
     'categories', to_jsonb(v_game.categories),
     'pairs', v_game.pairs,
+    'mode', v_game.mode,
+    'finale', v_game.finale,
+    'myEndVote', case when v_game.phase = 'finale' then v_my_row.end_vote else null end,
+    -- The secret message in the long game: only for the player it is about.
+    'message', case when v_me is not null and v_game.phase = 'quest' and not v_my_row.eliminated then jsonb_build_object(
+      'tempt', v_my_row.tempt,
+      'shield', v_game.shield_ready and v_my_row.has_shield
+    ) else null end,
+    -- Only for the impostors: if they can tempt somebody tonight, and who has picked that.
+    'canTempt', case when v_picks is not null then imposter_can_tempt(v_game.code) else null end,
+    'nightTempts', case when v_picks is not null then (
+      select coalesce(jsonb_agg(impostor_id), '[]'::jsonb) from imposter_night_picks where game_code = v_game.code and tempt
+    ) else null end,
+    'quest', case when v_game.phase = 'quest' then (v_game.quest - 'endsAt') || jsonb_build_object(
+      'endsIn', greatest(0, ceil(extract(epoch from ((v_game.quest ->> 'endsAt')::timestamptz - now()))))::integer
+    ) else null end,
     'duel', v_duel
   );
 end;
@@ -2310,6 +2888,24 @@ revoke all on function imposter_start_vote(text, text) from public;
 revoke all on function imposter_cast_vote(text, text, uuid) from public;
 revoke all on function imposter_close_vote(text, text) from public;
 revoke all on function imposter_guess_done(text) from public, anon, authenticated;
+revoke all on function imposter_shield_goal(text) from public, anon, authenticated;
+revoke all on function imposter_open_tasks(text) from public, anon, authenticated;
+revoke all on function imposter_add_to_pot(text, integer) from public, anon, authenticated;
+revoke all on function imposter_comeback_goal(text) from public, anon, authenticated;
+revoke all on function imposter_set_mode(text, text, text) from public;
+revoke all on function imposter_start_quest(text, text, text, text, text, integer) from public;
+revoke all on function imposter_quest_more_time(text, text, integer) from public;
+revoke all on function imposter_quest_step(text, text, text) from public;
+revoke all on function imposter_finish_quest(text, text, boolean, uuid) from public;
+revoke all on function imposter_quest_to_tasks(text, text) from public;
+revoke all on function imposter_start_finale(text, text) from public;
+revoke all on function imposter_close_finale(text, text) from public;
+revoke all on function imposter_finale_vote(text, text, boolean) from public;
+revoke all on function imposter_tempt_answer(text, text, boolean) from public;
+revoke all on function imposter_can_tempt(text) from public, anon, authenticated;
+revoke all on function imposter_close_finale_internal(text) from public, anon, authenticated;
+revoke all on function imposter_allow_rejoin(text, text, uuid) from public;
+revoke all on function imposter_night_agreed(text) from public, anon, authenticated;
 revoke all on function imposter_guess(text, text, uuid) from public;
 revoke all on function imposter_give_shield(text) from public, anon, authenticated;
 revoke all on function imposter_shield_vote(text, text, uuid) from public;
@@ -2322,7 +2918,7 @@ revoke all on function imposter_start_night(text, text, integer) from public;
 revoke all on function imposter_set_grade(text, text, integer) from public;
 revoke all on function imposter_set_categories(text, text, text[]) from public;
 revoke all on function imposter_set_pairs(text, text, boolean) from public;
-revoke all on function imposter_night_pick(text, text, uuid) from public;
+revoke all on function imposter_night_pick(text, text, uuid, boolean) from public;
 revoke all on function imposter_close_night(text, text) from public;
 revoke all on function imposter_next_task(text, text) from public;
 revoke all on function imposter_sabotage(text, text, integer, text) from public;
@@ -2361,13 +2957,24 @@ revoke all on function imposter_duel_resolve(text) from public, anon, authentica
 revoke all on function imposter_duel_move(text, text, text) from public;
 revoke all on function imposter_duel_random(text, text) from public;
 grant execute on function imposter_duel_move(text, text, text) to anon, authenticated;
+grant execute on function imposter_set_mode(text, text, text) to anon, authenticated;
+grant execute on function imposter_start_quest(text, text, text, text, text, integer) to anon, authenticated;
+grant execute on function imposter_quest_more_time(text, text, integer) to anon, authenticated;
+grant execute on function imposter_quest_step(text, text, text) to anon, authenticated;
+grant execute on function imposter_finish_quest(text, text, boolean, uuid) to anon, authenticated;
+grant execute on function imposter_quest_to_tasks(text, text) to anon, authenticated;
+grant execute on function imposter_start_finale(text, text) to anon, authenticated;
+grant execute on function imposter_close_finale(text, text) to anon, authenticated;
+grant execute on function imposter_finale_vote(text, text, boolean) to anon, authenticated;
+grant execute on function imposter_tempt_answer(text, text, boolean) to anon, authenticated;
+grant execute on function imposter_allow_rejoin(text, text, uuid) to anon, authenticated;
 grant execute on function imposter_duel_random(text, text) to anon, authenticated;
 alter table imposter_duel_moves enable row level security;
 grant execute on function imposter_start_night(text, text, integer) to anon, authenticated;
 grant execute on function imposter_set_grade(text, text, integer) to anon, authenticated;
 grant execute on function imposter_set_categories(text, text, text[]) to anon, authenticated;
 grant execute on function imposter_set_pairs(text, text, boolean) to anon, authenticated;
-grant execute on function imposter_night_pick(text, text, uuid) to anon, authenticated;
+grant execute on function imposter_night_pick(text, text, uuid, boolean) to anon, authenticated;
 grant execute on function imposter_close_night(text, text) to anon, authenticated;
 grant execute on function imposter_new_round(text, text) to anon, authenticated;
 grant execute on function imposter_next_task(text, text) to anon, authenticated;

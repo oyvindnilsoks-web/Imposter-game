@@ -13,6 +13,7 @@
   let watcher = null;
   let lastKey = '';
   let nightEnd = 0;
+  let questEnd = 0; // når tiden til oppdraget er ute. Da skjer ingenting av seg selv.
   let taskEnd = 0; // når oppgaverunden eller avstemmingen slutter, på denne enhetens klokke
   let series = 0;
   let lastPhase = null; // for lyder ved fasebytte
@@ -43,6 +44,7 @@
     closePicker();
     closeKiller();
     closeReviver();
+    panel.render(null, 0);
     try { localStorage.removeItem(STORE_KEY); } catch { /* ignorer */ }
   }
 
@@ -56,6 +58,7 @@
     return photo ? `<img src="${esc(photo)}" alt="">` : esc(player.avatar);
   }
 
+  let rolesShown = false;
   let toastTimer;
   function toast(message) {
     const el = $('toast');
@@ -88,14 +91,20 @@
     return qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true }).replace('fill="black"', 'fill="#1d1d1f"');
   }
 
-  async function act(fn) {
+  async function act(fn, args = {}) {
+    let ok = true;
     try {
-      await api.rpc(fn, { p_code: info.code, p_host_secret: info.secret });
+      await api.rpc(fn, { p_code: info.code, p_host_secret: info.secret, ...args });
     } catch (error) {
+      ok = false;
       toast(error.message);
     }
     if (watcher) watcher.refresh();
+    return ok;
   }
+
+  // Oppdragene i langspillet
+  const panel = window.ImposterQuestPanel.create({ call: act, toast, avatarHtml, startVote: () => act('imposter_start_vote') });
 
   // Rader som vises for første gang i en fase eller runde får en liten inngangsanimasjon.
   function isFresh(id) {
@@ -133,13 +142,16 @@
       const n = result.counts[player.id];
       bar = `<div class="bar" style="width:${(n / Math.max(1, ...Object.values(result.counts))) * 100}%"></div>`;
       pill(player.id === result.eliminatedId ? 'out' : 'soft', n === 1 ? t('{n} vote', { n }) : t('{n} votes', { n }));
+      if (player.eliminated && player.role && !impostor) pill(player.role === 'impostor' ? 'imp' : 'soft', player.role === 'impostor' ? t('Impostor') : t('Crew'));
     } else if (player.eliminated) {
       pill('out', t('Out'));
-    } else if (state.phase === 'voting' || (state.phase === 'guess' && state.guess.open)) {
-      if (player.voted) pill('ok', state.phase === 'guess' ? t('Ready') : t('Voted'), 'check');
-      else pill('soft', t('Thinking …'));
+      if (player.role && !impostor) pill(player.role === 'impostor' ? 'imp' : 'soft', player.role === 'impostor' ? t('Impostor') : t('Crew'));
+    } else if (state.phase === 'voting' || state.phase === 'finale' || (state.phase === 'guess' && state.guess.open)) {
+      if (player.voted) pill('ok', ['guess', 'finale'].includes(state.phase) ? t('Ready') : t('Voted'), 'check');
+      else pill('soft', player.connected ? t('Thinking …') : t('Offline'));
     } else if (state.phase === 'task') {
-      pill(player.taskOpen ? 'info' : 'soft', `${player.taskOpen ? t('Working') : t('Waiting')} · ${player.taskCount || 0}`);
+      if (!player.connected) pill('soft', t('Offline'));
+      else pill(player.taskOpen ? 'info' : 'soft', `${player.taskOpen ? t('Working') : t('Waiting')} · ${player.taskCount || 0}`);
     } else if (!player.connected) {
       pill('soft', t('Offline'));
     }
@@ -147,10 +159,14 @@
     else if (!player.eliminated && (state.clueIds || []).includes(player.id)) pill('ok', t('Crew'), 'check');
     else if (!player.eliminated && (state.detectiveIds || []).includes(player.id)) pill('sus', t('Suspect'), 'detective');
 
-    const remove = state.phase === 'lobby' ? `<button type="button" class="remove-btn" data-remove="${esc(player.id)}" aria-label="${esc(t('Remove {name}', { name: player.name }))}">${icon('x')}</button>` : '';
+    // Er mobilen gått tom, kan en ny enhet ta over plassen.
+    if (player.rejoin) pill('info', t('Waiting for a new device'));
+    const swap = !player.connected && !player.rejoin && player.rejoin !== undefined && !['lobby', 'over', 'ended'].includes(state.phase)
+      ? `<button type="button" class="chip swap-btn" data-swap="${esc(player.id)}" aria-label="${esc(t('New device for {name}', { name: player.name }))}">${t('New device')}</button>` : '';
+    const remove = !player.eliminated && !['over', 'ended'].includes(state.phase) ? `<button type="button" class="remove-btn" data-remove="${esc(player.id)}" aria-label="${esc(t('Remove {name}', { name: player.name }))}">${icon('x')}</button>` : '';
     return `<li class="${classes.join(' ')}" style="--i:${index}">${bar}
       <div class="avatar">${avatarHtml(player)}</div>
-      <div class="name"><span class="t">${esc(player.name)}</span>${pills.length ? `<span class="pills">${pills.join('')}</span>` : ''}${votersOf(player)}</div>${remove}</li>`;
+      <div class="name"><span class="t">${esc(player.name)}</span>${pills.length ? `<span class="pills">${pills.join('')}</span>` : ''}${votersOf(player)}</div>${swap}${remove}</li>`;
   }
 
   // Effekter når noe skjer live (på tavla). Første tegning, for eksempel etter en omlasting, spilles ikke av.
@@ -183,8 +199,13 @@
     let tied = result && result.runoffIds ? state.players.filter((player) => result.runoffIds.includes(player.id) && !player.eliminated) : [];
     if (tied.length < 2) tied = []; // en drept spiller kan ha tatt plassen i omavstemmingen
 
-    // Læreren ser alltid hvem impostorene er, når de er lagret. Tavla (/board) og elevene får aldri vite det.
-    const showImpostors = phase !== 'lobby' && impostorIds.length > 0;
+    // Rollene er skjult også for læreren, siden skjermen kan stå på storskjerm. De vises bare etter et trykk på
+    // «Vis roller», og skjules igjen når fasen skifter. Tavla (/board) og elevene får aldri vite det.
+    if (lastPhase !== phase) rolesShown = false;
+    const showImpostors = impostorIds.length > 0 && (phase === 'over' || (rolesShown && phase !== 'lobby'));
+    $('roles-btn').hidden = !impostorIds.length || ['lobby', 'over', 'ended'].includes(phase);
+    $('roles-btn').innerHTML = `${icon('eye')}${rolesShown ? t('Hide roles') : t('Show roles')}`;
+    $('roles-btn').setAttribute('aria-pressed', rolesShown);
 
     const validPick = impostorIds.length >= 1 && impostorIds.length < state.players.length - impostorIds.length;
     const enoughToStart = state.players.length >= state.minPlayers;
@@ -198,6 +219,13 @@
     else if (phase === 'task') setHero(roundText, t('Task round'), {
       english: t('The class solves English tasks on their phones.'), riddle: t('The class solves riddles on their phones.'), math: t('The class solves maths on their phones.'),
     }[state.task.category] || t('The class solves tasks on their phones.'));
+    else if (phase === 'quest') setHero(roundText, {
+      plan: t('Pick a mission'), run: t('The mission is on'), judge: t('Judge the mission'), talk: t('Round table'),
+    }[state.quest.step], {
+      plan: t('Take the time you need. The board says that a mission is coming.'), run: t('Nothing happens by itself when the time is up.'),
+      judge: t('Only you see this.'), talk: t('The board shows if the mission was approved.'),
+    }[state.quest.step]);
+    else if (phase === 'finale') setHero(roundText, t('The finale'), t('Everyone who is left chooses on their phone.'));
     else if (phase === 'guess') setHero(roundText, t('Guess round'), state.guess.open ? t('Everyone says who they suspect.') : t('The board shows who thinks what.'));
     else if (phase === 'voting') setHero(roundText, state.inRunoff ? t('Runoff vote') : t('Talk & vote'), t('The vote is open.'));
     else if (phase === 'result') setHero(roundText, t('Result'), '');
@@ -207,14 +235,14 @@
 
     // Hvem som er drept før denne avstemmingen
     const killed = state.players.filter((player) => (state.killedIds || []).includes(player.id));
-    const note = ['ready', 'task', 'voting', 'result'].includes(phase) ? fx.nightNote(state, killed) : '';
+    const note = ['ready', 'task', 'quest', 'voting', 'result'].includes(phase) ? fx.nightNote(state, killed) : '';
     $('kill-note').hidden = !note;
     $('kill-note').textContent = note;
     $('kill-note').classList.toggle('calm', !killed.length);
     fx.gameEffects({ state, killed, memory, live: effectsReady, once, avatarHtml, sfx: (name) => snd.sfx(name) });
 
     // Musikk følger fasen. Lyder ved fasebytte spilles bare live, ikke ved omlasting.
-    snd.setMood({ lobby: 'day', ready: 'day', result: 'day', task: 'day', guess: 'vote', night: 'night', voting: 'vote', duel: 'vote', over: state.winner === 'crew' ? 'win' : 'lose' }[phase] || null);
+    snd.setMood({ lobby: 'day', ready: 'day', result: 'day', task: 'day', quest: 'day', finale: 'vote', guess: 'vote', night: 'night', voting: 'vote', duel: 'vote', over: state.winner === 'crew' ? 'win' : 'lose' }[phase] || null);
     if (effectsReady) {
       if (phase === 'lobby' && state.players.length > lastCount) snd.sfx('join');
       if (lastPhase === 'lobby' && phase === 'ready') snd.sfx('start');
@@ -238,7 +266,7 @@
     $('board-url').textContent = `${location.host}/board?code=${info.code}`;
 
     // Det felles potten
-    const showPot = Boolean(state.pot) && ['ready', 'night', 'task', 'guess', 'voting', 'result'].includes(phase);
+    const showPot = Boolean(state.pot) && ['ready', 'night', 'task', 'quest', 'finale', 'guess', 'voting', 'result'].includes(phase);
     $('pot').hidden = !showPot;
     $('pot').innerHTML = showPot ? fx.shieldHtml(state) + fx.potHtml(state.pot) : '';
 
@@ -259,7 +287,7 @@
       const out = result.eliminatedId ? byId.get(result.eliminatedId) : null;
       $('banner-avatar').innerHTML = out ? avatarHtml(out) : icon('tie');
       $('banner-title').textContent = out ? t('{name} is out!', { name: out.name }) : tied.length ? t('Tie!') : t('Tie');
-      $('banner-text').textContent = out ? t('Got the most votes ({n})', { n: result.counts[out.id] })
+      $('banner-text').textContent = out ? `${result.role ? `${result.role === 'impostor' ? t('Was an impostor') : t('Was crew')}. ` : ''}${t('Got the most votes ({n})', { n: result.counts[out.id] })}`
         : tied.length ? t('Next: a runoff vote between {names}.', { names: list(tied.map((player) => player.name)) })
           : t('Nobody was voted out this round.');
     } else if (phase === 'over') {
@@ -267,6 +295,8 @@
       $('banner-title').textContent = crewWon ? t('The crew wins!') : t('The impostors win!');
       $('banner-text').textContent = crewWon ? t('All the impostors are out.') : t('The impostors have taken over.');
     }
+
+    panel.render(state, questEnd);
 
     // Duellen
     $('duel-box').hidden = phase !== 'duel';
@@ -279,9 +309,10 @@
 
     // Fremdrift under avstemming
     const guessing = phase === 'guess' && state.guess.open;
-    $('vote-progress').hidden = phase !== 'voting' && !guessing;
-    if (phase === 'voting' || guessing) {
-      $('vote-progress-text').textContent = t(guessing ? '{n} of {total} have answered.' : '{n} of {total} have voted.', { n: state.voteCount, total: state.activeCount });
+    const ending = phase === 'finale';
+    $('vote-progress').hidden = phase !== 'voting' && !guessing && !ending;
+    if (phase === 'voting' || guessing || ending) {
+      $('vote-progress-text').textContent = t(guessing || ending ? '{n} of {total} have answered.' : '{n} of {total} have voted.', { n: state.voteCount, total: state.activeCount });
       $('vote-progress-bar').style.width = `${state.activeCount ? (state.voteCount / state.activeCount) * 100 : 0}%`;
     }
 
@@ -300,8 +331,8 @@
     $('start-btn').hidden = phase !== 'lobby';
     $('start-btn').disabled = !enoughToStart;
     const runoff = phase === 'result' && tied.length >= 2;
-    const nightReady = state.activeCount >= 3 && !runoff && (phase === 'result' || (phase === 'ready' && validPick));
-    const voteReady = canVote && !nightReady && (['ready', 'result'].includes(phase) || (phase === 'guess' && !state.guess.open));
+    const nightReady = state.activeCount >= 3 && !runoff && !state.finale && (phase === 'result' || (phase === 'ready' && validPick));
+    const voteReady = canVote && !nightReady && (!state.finale || runoff) && (['ready', 'result'].includes(phase) || (phase === 'guess' && !state.guess.open));
     $('vote-btn').hidden = !voteReady;
     $('vote-btn').textContent = runoff ? t('Vote again, tied players only') : t('Start vote');
     $('night-btn').textContent = t('Start round {n}', { n: fx.roundNo(state) + 1 });
@@ -321,6 +352,13 @@
     }
     $('category-pick').hidden = !categories;
     for (const chip of $('category-pick').querySelectorAll('[data-category]')) chip.setAttribute('aria-pressed', Boolean(categories && categories.includes(chip.dataset.category)));
+    // Mangler «mode», er databasen eldre enn langspillet.
+    $('mode-pick').hidden = phase !== 'lobby' || !state.mode;
+    for (const chip of $('mode-pick').querySelectorAll('[data-mode]')) {
+      const on = chip.dataset.mode === state.mode;
+      chip.classList.toggle('on', on);
+      chip.setAttribute('aria-pressed', on);
+    }
     // Mangler «pairs», er databasen eldre enn valget.
     $('pairs-pick').hidden = phase !== 'lobby' || state.pairs === undefined;
     for (const chip of $('pairs-pick').querySelectorAll('[data-pairs]')) {
@@ -329,7 +367,8 @@
       chip.setAttribute('aria-pressed', on);
     }
     $('vote-btn').disabled = !canVote;
-    $('close-btn').hidden = phase !== 'voting';
+    $('close-btn').hidden = phase !== 'voting' && phase !== 'finale';
+    $('close-btn').textContent = phase === 'finale' ? t('Go on without those who are missing') : t('Close the vote now');
     $('duel-random-btn').hidden = phase !== 'duel';
     $('imp-btn').hidden = phase !== 'ready';
     $('imp-btn').textContent = validPick ? t('Change impostors') : t('Pick impostors');
@@ -337,32 +376,43 @@
     $('night-btn').hidden = !nightReady;
     $('night-secs-row').hidden = !nightReady;
     // Vil læreren videre med en gang, kan natten eller resten av oppgavetiden hoppes over.
-    $('skip-btn').hidden = !(phase === 'task' || guessing || (nightReady && canVote));
+    $('skip-btn').hidden = !(phase === 'task' || guessing || (nightReady && canVote) || (phase === 'quest' && state.quest.step === 'plan' && canVote));
+    // Finalen i langspillet: hovedknappen når den er i gang, ellers under «Flere valg».
+    const inFinale = Boolean(state.finale) && phase === 'result' && !runoff;
+    $('finale-btn').hidden = state.mode !== 'long' || runoff || !(phase === 'result' || (phase === 'quest' && ['plan', 'talk'].includes(state.quest.step)));
+    $('finale-btn').textContent = inFinale ? t('Ask again: end the game?') : t('Start the finale');
+    $('finale-btn').classList.toggle('secondary', !inFinale);
+    if (phase === 'result') $('again-btn').before($('finale-btn'));
+    else $('end-btn').before($('finale-btn'));
     $('night-end-btn').hidden = phase !== 'night';
     $('revive-btn').hidden = !(['ready', 'result', 'duel', 'over'].includes(phase) && state.players.some((player) => player.eliminated));
     $('kill-btn').hidden = !((phase === 'ready' && validPick) || phase === 'result');
     $('end-btn').hidden = finished || phase === 'night' || phase === 'task';
-    $('more-box').hidden = ['kill-btn', 'revive-btn', 'end-btn', 'night-end-btn', 'close-btn', 'skip-btn'].every((id) => $(id).hidden);
+    $('more-box').hidden = ['kill-btn', 'revive-btn', 'end-btn', 'night-end-btn', 'close-btn', 'skip-btn', 'finale-btn'].every((id) => $(id).hidden || !$('more-box').contains($(id)));
     $('again-btn').hidden = !finished;
     $('new-btn').hidden = !finished;
 
-    const step = { lobby: 'lobby', ready: validPick ? 'night' : 'pick', night: 'night', task: 'task', guess: 'vote', voting: 'vote', result: 'result', duel: 'result', over: 'result', ended: 'result' }[phase];
+    const step = { finale: 'vote', lobby: 'lobby', ready: validPick ? 'night' : 'pick', night: 'night', task: 'task', quest: phase === 'quest' && state.quest.step === 'talk' ? 'vote' : 'task', guess: 'vote', voting: 'vote', result: 'result', duel: 'result', over: 'result', ended: 'result' }[phase];
     for (const li of $('steps').children) {
       li.classList.toggle('on', li.dataset.step === step);
+      if (li.dataset.step === 'task') li.textContent = state.mode === 'long' ? t('Mission') : t('Task');
     }
     $('steps').hidden = finished;
 
     let hint = '';
     if (phase === 'lobby' && !enoughToStart) hint = t('You need at least {n} players to start. {have} joined.', { n: state.minPlayers, have: state.players.length });
-    else if (phase === 'ready' && validPick) hint = t('Ask everyone to check their role in secret. Then start the round.');
+    else if (phase === 'ready' && validPick) hint = t('Ask everyone to check their role in secret. They can not see it after the first night starts.');
     else if (phase === 'task') hint = t('Everyone works on their phone. The vote opens automatically.');
+    else if (phase === 'quest') hint = { plan: t('You can also skip the mission and go straight to the vote, under More options.'), run: t('Walk around and watch. You do not need to know who the impostors are.'), judge: t('Judge only what the class made, not who you think is an impostor.'), talk: '' }[state.quest.step];
     else if (phase === 'guess') hint = state.guess.open ? t('Nobody goes out. The board shows the guesses when all have answered.')
       : t('Let some pupils say why. Then start the vote.');
-    else if (phase === 'night') hint = t('Keep quiet. Tasks start when the impostors agree or time runs out.');
+    else if (phase === 'night') hint = state.mode === 'long' ? t('Keep quiet. The night lasts until the time is up, so nobody can tell if there are impostors left.') : t('Keep quiet. Tasks start when the impostors agree or time runs out.');
     else if (phase === 'voting') hint = state.inRunoff
       ? t('Vote again. Choose only from the tied players.')
       : t('Ask pairs to use the sentence on the board. Then vote. The vote closes automatically.');
+    else if (phase === 'finale') hint = t('If everyone wants to end it, the game is over and the board shows the impostors. If not, there is one more vote.');
     else if (runoff) hint = t('Tie! Vote again before the next round.');
+    else if (phase === 'result' && state.finale) hint = t('Talk about the result. Then ask again.');
     else if (phase === 'result' && nightReady) hint = t('Read the result together. Start the next round when everyone is ready.');
     else if (phase === 'duel') hint = t('The two players choose on their phones. Show the board so everyone can watch. If a phone is off, use the random button.');
     else if (phase === 'result' && !canVote) hint = t('Not enough players are left for another vote.');
@@ -389,6 +439,11 @@
     }
   }
   setInterval(tickClock, 500);
+
+  $('mode-pick').addEventListener('click', (event) => {
+    const chip = event.target.closest('[data-mode]');
+    if (chip && chip.dataset.mode !== state.mode) act('imposter_set_mode', { p_mode: chip.dataset.mode });
+  });
 
   $('pairs-pick').addEventListener('click', async (event) => {
     const chip = event.target.closest('[data-pairs]');
@@ -456,6 +511,11 @@
           taskEnd = Date.now() + next.task.endsIn * 1000;
           next = { ...next, task: { kind: next.task.kind, category: next.task.category, night: next.task.night, sabotages: next.task.sabotages } };
         }
+        if (next.quest) {
+          questEnd = Date.now() + (next.quest.endsIn || 0) * 1000;
+          const { endsIn, ...quest } = next.quest;
+          next = { ...next, quest };
+        }
         if (next.guess) {
           taskEnd = Date.now() + next.guess.endsIn * 1000;
           next = { ...next, guess: { open: next.guess.open, mine: next.guess.mine, list: next.guess.list } };
@@ -466,6 +526,7 @@
         }
         state = next;
         view();
+        panel.setEnd(questEnd);
       },
       onVotes(count) {
         if (!state) return;
@@ -491,6 +552,15 @@
     follow();
   }
 
+  const wantsMode = () => $('create-mode').querySelector('input:checked').value;
+  function showModeNote() {
+    $('mode-note').textContent = wantsMode() === 'long'
+      ? t('Practical missions for the whole class, and you approve them. From 60 minutes to a whole day.')
+      : t('Short tasks on the phones. Fits in one lesson.');
+  }
+  $('create-mode').addEventListener('change', showModeNote);
+  showModeNote();
+
   const wantsPairs = () => $('create-pairs').querySelector('input:checked').value === 'yes';
   function showPairsNote() {
     $('pairs-note').textContent = wantsPairs()
@@ -508,6 +578,7 @@
       $('create-error').textContent = '';
       // Går dette galt, virker spillet likevel, og valget kan tas i lobbyen.
       await api.rpc('imposter_set_pairs', { p_code: code, p_host_secret: secret, p_pairs: wantsPairs() }).catch((error) => toast(error.message));
+      if (wantsMode() === 'long') await api.rpc('imposter_set_mode', { p_code: code, p_host_secret: secret, p_mode: 'long' }).catch((error) => toast(error.message));
       adopt(code, secret);
     } catch (error) {
       $('create-error').textContent = error.message;
@@ -699,12 +770,35 @@
     if (watcher) watcher.refresh();
   });
 
-  // Fjern en spiller fra lobbyen (for eksempel en som er med to ganger).
+  // Sier fra hvis spillet tar slutt når spilleren fjernes. Bare læreren ser dette.
+  function removeWarning(player) {
+    const impostorIds = state.impostorIds || [];
+    if (['lobby', 'ready'].includes(state.phase) || !impostorIds.length) return '';
+    // Er rollene skjult, skal ikke spørsmålet røpe dem.
+    if (!rolesShown) return t('This can decide the game. Tap Show roles first if you want to check.');
+    const left = state.players.filter((p) => !p.eliminated && p.id !== player.id);
+    const impostors = left.filter((p) => impostorIds.includes(p.id)).length;
+    const crew = left.length - impostors;
+    if (!impostors) return t('Then the game is over, and the crew wins.');
+    if (impostors === 1 && crew === 1) return t('Then the last two players go to a duel.');
+    return impostors >= crew ? t('Then the game is over, and the impostors win.') : '';
+  }
+
+  // Fjern en spiller, i lobbyen eller midt i en runde (for eksempel når en enhet krøller seg).
   $('players').addEventListener('click', async (event) => {
+    const swap = event.target.closest('[data-swap]');
+    if (swap && state) {
+      const player = state.players.find((p) => p.id === swap.dataset.swap);
+      if (!player || !confirm(t('Open for a new device for {name}? Join with the same code and exactly the same name within 5 minutes. The role stays the same.', { name: player.name }))) return;
+      return void act('imposter_allow_rejoin', { p_player: player.id });
+    }
     const button = event.target.closest('[data-remove]');
     if (!button || !state) return;
     const player = state.players.find((p) => p.id === button.dataset.remove);
-    if (!player || !confirm(t('Remove {name} from the game?', { name: player.name }))) return;
+    if (!player) return;
+    const text = [t('Remove {name} from the game?', { name: player.name })];
+    if (state.phase !== 'lobby') text.push(t('The player can not come back in this game.'), removeWarning(player));
+    if (!confirm(text.filter(Boolean).join('\n\n'))) return;
     try {
       await api.rpc('imposter_remove_player', { p_code: info.code, p_host_secret: info.secret, p_player: player.id });
     } catch (error) {
@@ -718,12 +812,18 @@
     closePicker();
     closeKiller();
     closeReviver();
+    panel.closeModal();
+  });
+
+  $('roles-btn').addEventListener('click', () => {
+    rolesShown = !rolesShown;
+    render();
   });
 
   $('start-btn').addEventListener('click', () => act('imposter_start_game'));
   $('vote-btn').addEventListener('click', () => act('imposter_start_vote'));
   $('skip-btn').addEventListener('click', () => act('imposter_start_vote'));
-  $('close-btn').addEventListener('click', () => act('imposter_close_vote'));
+  $('close-btn').addEventListener('click', () => act(state.phase === 'finale' ? 'imposter_close_finale' : 'imposter_close_vote'));
   $('duel-random-btn').addEventListener('click', () => act('imposter_duel_random'));
   $('night-btn').addEventListener('click', async () => {
     try {
@@ -736,6 +836,9 @@
   $('night-end-btn').addEventListener('click', () => act('imposter_close_night'));
   $('end-btn').addEventListener('click', () => {
     if (confirm(t('End the game for everyone?'))) act('imposter_end_game');
+  });
+  $('finale-btn').addEventListener('click', () => {
+    if ((state && state.finale) || confirm(t('Start the finale? Everyone who is left chooses: end the game, or vote one more out. There are no more nights or missions.'))) act('imposter_start_finale');
   });
   $('again-btn').addEventListener('click', () => act('imposter_new_round'));
   $('new-btn').addEventListener('click', () => {
